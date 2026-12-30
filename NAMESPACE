@@ -1,0 +1,6 @@
+importFrom(jaspNg,"%jasp%")
+export(BayesFactorDesign)
+export(BayesFactorSequentialDesign)
+export(GroupSequentialDesign)
+export(MODULE)
+export(Power)

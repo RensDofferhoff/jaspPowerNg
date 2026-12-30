@@ -1,0 +1,42 @@
+Package: jaspPowerNg
+Type: Package
+Title: NEO JASP Power Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of Classic JASP jaspPower covering
+    Classical Power Analysis (pwr), Group Sequential Design (gsDesign), Bayes
+    Factor Design (bfpwr), and Bayes Factor Sequential Design (bfpwr), with
+    automatic content-addressed step caching, NEO workspace dataset generation,
+    and native theme-free Vega-Lite v6 jaspGraphsNg plots.
+License: GPL (>= 3)
+Encoding: UTF-8
+Imports:
+    bfpwr (>= 0.3),
+    grDevices,
+    gsDesign,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    pwr,
+    stats,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'common.R'
+    'options.R'
+    'plots.R'
+    'power.R'
+    'group_sequential.R'
+    'bf_common.R'
+    'bf_design.R'
+    'bf_sequential.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg,
+    RensDofferhoff/jaspBayesNg
