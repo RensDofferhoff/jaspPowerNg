@@ -105,6 +105,13 @@
   as.integer(ceiling(rt))
 }
 
+.pwr_solve_two_sided <- function(fn, hi_rng, lo_rng) {
+  r1 <- try(stats::uniroot(fn, hi_rng)$root, silent = TRUE)
+  r2 <- try(stats::uniroot(fn, lo_rng)$root, silent = TRUE)
+  if (inherits(r1, "try-error") && inherits(r2, "try-error")) stop("No solution found.")
+  c(if (inherits(r1, "try-error")) NA_real_ else r1, if (inherits(r2, "try-error")) NA_real_ else r2)
+}
+
 .pwr_p_test <- function(p0 = NULL, p = NULL, n = NULL, sig.level = 0.05, power = NULL,
                         alternative = c("two.sided", "less", "greater")) {
   alternative <- match.arg(alternative)
@@ -126,15 +133,13 @@
   if (is.null(power)) {
     power <- eval_power(p, n, sig.level)
   } else if (is.null(p)) {
-    if (tside == 3L) {
-      p <- stats::uniroot(function(pv) eval_power(pv, n, sig.level) - power, c(p0, 1 - 1e-10))$root
+    fn <- function(pv) eval_power(pv, n, sig.level) - power
+    p <- if (tside == 3L) {
+      stats::uniroot(fn, c(p0, 1 - 1e-10))$root
     } else if (tside == 1L) {
-      p <- stats::uniroot(function(pv) eval_power(pv, n, sig.level) - power, c(1e-10, p0))$root
+      stats::uniroot(fn, c(1e-10, p0))$root
     } else {
-      p1 <- try(stats::uniroot(function(pv) eval_power(pv, n, sig.level) - power, c(p0, 1 - 1e-10))$root, silent = TRUE)
-      p2 <- try(stats::uniroot(function(pv) eval_power(pv, n, sig.level) - power, c(1e-10, p0))$root, silent = TRUE)
-      if (inherits(p1, "try-error") && inherits(p2, "try-error")) stop("No solution found.")
-      p <- c(if (inherits(p1, "try-error")) NA_real_ else p1, if (inherits(p2, "try-error")) NA_real_ else p2)
+      .pwr_solve_two_sided(fn, c(p0, 1 - 1e-10), c(1e-10, p0))
     }
   } else if (is.null(n)) {
     n <- stats::uniroot(function(nv) eval_power(p, nv, sig.level) - power, c(1e-10, 1e+09))$root
@@ -171,21 +176,11 @@
   if (is.null(power)) {
     power <- eval_power(p1, n, n.ratio, sig.level)
   } else if (is.null(p1)) {
-    if (tside == 2L) {
-      r1 <- try(stats::uniroot(function(pv) eval_power(pv, n, n.ratio, sig.level) - power, c(p0, 1 - 1e-10))$root, silent = TRUE)
-      r2 <- try(stats::uniroot(function(pv) eval_power(pv, n, n.ratio, sig.level) - power, c(1e-10, p0))$root, silent = TRUE)
-      if (inherits(r1, "try-error") && inherits(r2, "try-error")) stop("No solution found.")
-      p1 <- c(if (inherits(r1, "try-error")) NA_real_ else r1, if (inherits(r2, "try-error")) NA_real_ else r2)
-    } else {
-      p1 <- stats::uniroot(function(pv) eval_power(pv, n, n.ratio, sig.level) - power, c(1e-10, 1 - 1e-10))$root
-    }
+    fn <- function(pv) eval_power(pv, n, n.ratio, sig.level) - power
+    p1 <- if (tside == 2L) .pwr_solve_two_sided(fn, c(p0, 1 - 1e-10), c(1e-10, p0)) else stats::uniroot(fn, c(1e-10, 1 - 1e-10))$root
   } else if (is.null(n)) {
     lo <- if (n.ratio >= 1) 2 + 1e-10 else (2 / n.ratio)
-    if (eval_power(p1, lo, n.ratio, sig.level) >= power) {
-      n <- lo
-    } else {
-      n <- stats::uniroot(function(nv) eval_power(p1, nv, n.ratio, sig.level) - power, c(lo, 1e+09))$root
-    }
+    n <- if (eval_power(p1, lo, n.ratio, sig.level) >= power) lo else stats::uniroot(function(nv) eval_power(p1, nv, n.ratio, sig.level) - power, c(lo, 1e+09))$root
   } else if (is.null(sig.level)) {
     sig.level <- stats::uniroot(function(sl) eval_power(p1, n, n.ratio, sl) - power, c(1e-10, 1 - 1e-10))$root
   }
@@ -218,23 +213,17 @@
   if (is.null(power)) {
     power <- eval_power(rho, n, sig.level)
   } else if (is.null(rho)) {
-    if (tside == 2L) {
-      r1 <- try(stats::uniroot(function(rv) eval_power(rv, n, sig.level) - power, c(1 + 1e-10, 1e+09))$root, silent = TRUE)
-      r2 <- try(stats::uniroot(function(rv) eval_power(rv, n, sig.level) - power, c(1e-10, 1 - 1e-10))$root, silent = TRUE)
-      if (inherits(r1, "try-error") && inherits(r2, "try-error")) stop("No solution found.")
-      rho <- c(if (inherits(r1, "try-error")) NA_real_ else r1, if (inherits(r2, "try-error")) NA_real_ else r2)
+    fn <- function(rv) eval_power(rv, n, sig.level) - power
+    rho <- if (tside == 2L) {
+      .pwr_solve_two_sided(fn, c(1 + 1e-10, 1e+09), c(1e-10, 1 - 1e-10))
     } else if (tside == 1L) {
-      rho <- stats::uniroot(function(rv) eval_power(rv, n, sig.level) - power, c(1e-10, 1 - 1e-10))$root
+      stats::uniroot(fn, c(1e-10, 1 - 1e-10))$root
     } else {
-      rho <- stats::uniroot(function(rv) eval_power(rv, n, sig.level) - power, c(1 + 1e-10, 1e+09))$root
+      stats::uniroot(fn, c(1 + 1e-10, 1e+09))$root
     }
   } else if (is.null(n)) {
     lo <- 2 + 1e-10
-    if (eval_power(rho, lo, sig.level) >= power) {
-      n <- lo
-    } else {
-      n <- stats::uniroot(function(nv) eval_power(rho, nv, sig.level) - power, c(lo, 1e+09))$root
-    }
+    n <- if (eval_power(rho, lo, sig.level) >= power) lo else stats::uniroot(function(nv) eval_power(rho, nv, sig.level) - power, c(lo, 1e+09))$root
   } else if (is.null(sig.level)) {
     sig.level <- stats::uniroot(function(sl) eval_power(rho, n, sl) - power, c(1e-10, 1 - 1e-10))$root
   }
@@ -267,23 +256,17 @@
   if (is.null(power)) {
     power <- eval_power(rho, n, n.ratio, sig.level)
   } else if (is.null(rho)) {
-    if (tside == 2L) {
-      r1 <- try(stats::uniroot(function(rv) eval_power(rv, n, n.ratio, sig.level) - power, c(1 + 1e-10, 1e+09))$root, silent = TRUE)
-      r2 <- try(stats::uniroot(function(rv) eval_power(rv, n, n.ratio, sig.level) - power, c(1e-10, 1 - 1e-10))$root, silent = TRUE)
-      if (inherits(r1, "try-error") && inherits(r2, "try-error")) stop("No solution found.")
-      rho <- c(if (inherits(r1, "try-error")) NA_real_ else r1, if (inherits(r2, "try-error")) NA_real_ else r2)
+    fn <- function(rv) eval_power(rv, n, n.ratio, sig.level) - power
+    rho <- if (tside == 2L) {
+      .pwr_solve_two_sided(fn, c(1 + 1e-10, 1e+09), c(1e-10, 1 - 1e-10))
     } else if (tside == 1L) {
-      rho <- stats::uniroot(function(rv) eval_power(rv, n, n.ratio, sig.level) - power, c(1e-10, 1 - 1e-10))$root
+      stats::uniroot(fn, c(1e-10, 1 - 1e-10))$root
     } else {
-      rho <- stats::uniroot(function(rv) eval_power(rv, n, n.ratio, sig.level) - power, c(1 + 1e-10, 1e+09))$root
+      stats::uniroot(fn, c(1 + 1e-10, 1e+09))$root
     }
   } else if (is.null(n)) {
     lo <- if (n.ratio >= 1) 2 + 1e-10 else (2 / n.ratio)
-    if (eval_power(rho, lo, n.ratio, sig.level) >= power) {
-      n <- lo
-    } else {
-      n <- stats::uniroot(function(nv) eval_power(rho, nv, n.ratio, sig.level) - power, c(lo, 1e+09))$root
-    }
+    n <- if (eval_power(rho, lo, n.ratio, sig.level) >= power) lo else stats::uniroot(function(nv) eval_power(rho, nv, n.ratio, sig.level) - power, c(lo, 1e+09))$root
   } else if (is.null(sig.level)) {
     sig.level <- stats::uniroot(function(sl) eval_power(rho, n, n.ratio, sl) - power, c(1e-10, 1 - 1e-10))$root
   }
@@ -446,7 +429,7 @@ pwr_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
   comparison_proportion, power, alpha, sample_size, sample_size_ratio,
   alternative, effect_direction
 ) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     alt <- .pwr_alt_r(alternative)
     is_two <- .pwr_is_two_sample_test(test)
     is_prop <- test %in% c("oneSampleProportion", "twoSamplesProportion")
@@ -522,7 +505,7 @@ pwr_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
 }
 
 pwr_contour_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     test <- core$test
     n1 <- core$n1
     n_ratio <- core$n_ratio
@@ -607,7 +590,7 @@ pwr_contour_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
 }
 
 pwr_curve_es_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     test <- core$test
     n1 <- core$n1
     n_ratio <- core$n_ratio
@@ -663,7 +646,7 @@ pwr_curve_es_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
 }
 
 pwr_curve_n_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     test <- core$test
     n1 <- core$n1
     n_ratio <- core$n_ratio
@@ -706,7 +689,7 @@ pwr_curve_n_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
 }
 
 pwr_demo_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards(suppress_warnings = TRUE, {
     test <- core$test
     n1 <- core$n1
     n2 <- core$n2
@@ -728,11 +711,11 @@ pwr_demo_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
         c_hi <- stats::qt(1 - alpha, df) / sqrt(effN)
         c_lo <- -Inf
       }
-      x_lo <- min(suppressWarnings(stats::qt(0.001, df)), -3.5) / sqrt(effN)
-      x_hi <- max(suppressWarnings(stats::qt(0.999, df, ncp = ncp)), ncp + 3.5) / sqrt(effN)
+      x_lo <- min(stats::qt(0.001, df), -3.5) / sqrt(effN)
+      x_hi <- max(stats::qt(0.999, df, ncp = ncp), ncp + 3.5) / sqrt(effN)
       xx <- seq(x_lo, x_hi, length.out = n_pts)
-      y0 <- suppressWarnings(stats::dt(xx * sqrt(effN), df)) * sqrt(effN)
-      y1 <- suppressWarnings(stats::dt(xx * sqrt(effN), df, ncp = ncp)) * sqrt(effN)
+      y0 <- stats::dt(xx * sqrt(effN), df) * sqrt(effN)
+      y1 <- stats::dt(xx * sqrt(effN), df, ncp = ncp) * sqrt(effN)
     } else if (test == "oneSampleZTest" || core$is_prop) {
       effN <- if (test == "twoSamplesProportion") (n1 * n2) / (n1 + n2) else n1
       d_pos <- abs(d)
@@ -1050,12 +1033,7 @@ pwr_synthetic_dataset_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     )
   }
 
-  eff_seed <- if (isTRUE(set_seed)) as.integer(seed) else 1L
-  if (isTRUE(set_seed)) {
-    jaspNg::jasp_with_seed(eff_seed, run_gen())
-  } else {
-    run_gen()
-  }
+  jaspNg::jasp_with_optional_seed(set_seed, seed, run_gen())
 }
 
 # ── Formatting Helpers for Power Tables & Text ───────────────────────────────
@@ -1098,79 +1076,36 @@ pwr_synthetic_dataset_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     ))
   }
 
-  if (core$is_prop) {
-    p0_lbl <- if (core$is_two) "p\u2082" else "p\u2080"
-    if (core$is_two) {
-      all_cols <- list(
-        n1    = jaspNg::jasp_col("n1", "N\u2081", "int"),
-        n2    = jaspNg::jasp_col("n2", "N\u2082", "int"),
-        p1    = jaspNg::jasp_col("p1", "p\u2081", "number"),
-        p0    = jaspNg::jasp_col("p0", p0_lbl, "number"),
-        es    = jaspNg::jasp_col("effectSize", "Cohen's |h|", "number"),
-        power = jaspNg::jasp_col("power", "Power", "number"),
-        alpha = jaspNg::jasp_col("alpha", "\u03B1", "number")
-      )
-      ord <- switch(calc,
-        sampleSize = c("n1", "n2", "p1", "p0", "es", "power", "alpha"),
-        effectSize = c("p1", "es", "n1", "n2", "p0", "power", "alpha"),
-        c("power", "n1", "n2", "p1", "p0", "es", "alpha")
-      )
-      computed_n <- if (calc %in% c("sampleSize", "effectSize")) 2L else 1L
-      row <- list(n1 = core$n1, n2 = core$n2, p1 = core$p1, p0 = core$p0,
-                  effectSize = core$es, power = core$target_power, alpha = core$alpha)
-    } else {
-      all_cols <- list(
-        n     = jaspNg::jasp_col("sampleSize", "N", "int"),
-        p1    = jaspNg::jasp_col("p1", "p\u2081", "number"),
-        p0    = jaspNg::jasp_col("p0", p0_lbl, "number"),
-        es    = jaspNg::jasp_col("effectSize", "Cohen's |h|", "number"),
-        power = jaspNg::jasp_col("power", "Power", "number"),
-        alpha = jaspNg::jasp_col("alpha", "\u03B1", "number")
-      )
-      ord <- switch(calc,
-        sampleSize = c("n", "p1", "p0", "es", "power", "alpha"),
-        effectSize = c("p1", "es", "n", "p0", "power", "alpha"),
-        c("power", "n", "p1", "p0", "es", "alpha")
-      )
-      computed_n <- if (calc == "effectSize") 2L else 1L
-      row <- list(sampleSize = core$n1, p1 = core$p1, p0 = core$p0,
-                  effectSize = core$es, power = core$target_power, alpha = core$alpha)
-    }
+  es_lbl <- if (core$is_prop) "Cohen's |h|" else if (core$is_var) "Variance ratio (\u03C1)" else "Cohen's |\u03B4|"
+  n_keys <- if (core$is_two) c("n1", "n2") else "n"
+  all_cols <- list(
+    n     = jaspNg::jasp_col("sampleSize", "N", "int"),
+    n1    = jaspNg::jasp_col("n1", "N\u2081", "int"),
+    n2    = jaspNg::jasp_col("n2", "N\u2082", "int"),
+    p1    = jaspNg::jasp_col("p1", "p\u2081", "number"),
+    p0    = jaspNg::jasp_col("p0", if (core$is_two) "p\u2082" else "p\u2080", "number"),
+    es    = jaspNg::jasp_col("effectSize", es_lbl, "number"),
+    power = jaspNg::jasp_col("power", "Power", "number"),
+    alpha = jaspNg::jasp_col("alpha", "\u03B1", "number")
+  )
+  ord <- if (core$is_prop) {
+    switch(calc,
+      sampleSize = c(n_keys, "p1", "p0", "es", "power", "alpha"),
+      effectSize = c("p1", "es", n_keys, "p0", "power", "alpha"),
+      c("power", n_keys, "p1", "p0", "es", "alpha")
+    )
   } else {
-    es_lbl <- if (core$is_var) "Variance ratio (\u03C1)" else "Cohen's |\u03B4|"
-    if (core$is_two) {
-      all_cols <- list(
-        n1    = jaspNg::jasp_col("n1", "N\u2081", "int"),
-        n2    = jaspNg::jasp_col("n2", "N\u2082", "int"),
-        es    = jaspNg::jasp_col("effectSize", es_lbl, "number"),
-        power = jaspNg::jasp_col("power", "Power", "number"),
-        alpha = jaspNg::jasp_col("alpha", "\u03B1", "number")
-      )
-      ord <- switch(calc,
-        sampleSize = c("n1", "n2", "es", "power", "alpha"),
-        effectSize = c("es", "n1", "n2", "power", "alpha"),
-        c("power", "n1", "n2", "es", "alpha")
-      )
-      computed_n <- if (calc == "sampleSize") 2L else 1L
-      row <- list(n1 = core$n1, n2 = core$n2, effectSize = core$es,
-                  power = core$target_power, alpha = core$alpha)
-    } else {
-      all_cols <- list(
-        n     = jaspNg::jasp_col("sampleSize", "N", "int"),
-        es    = jaspNg::jasp_col("effectSize", es_lbl, "number"),
-        power = jaspNg::jasp_col("power", "Power", "number"),
-        alpha = jaspNg::jasp_col("alpha", "\u03B1", "number")
-      )
-      ord <- switch(calc,
-        sampleSize = c("n", "es", "power", "alpha"),
-        effectSize = c("es", "n", "power", "alpha"),
-        c("power", "n", "es", "alpha")
-      )
-      computed_n <- 1L
-      row <- list(sampleSize = core$n1, effectSize = core$es,
-                  power = core$target_power, alpha = core$alpha)
-    }
+    switch(calc,
+      sampleSize = c(n_keys, "es", "power", "alpha"),
+      effectSize = c("es", n_keys, "power", "alpha"),
+      c("power", n_keys, "es", "alpha")
+    )
   }
+  computed_n <- if (calc == "sampleSize") length(n_keys) else if (calc == "effectSize" && core$is_prop) 2L else 1L
+
+  row <- if (core$is_two) list(n1 = core$n1, n2 = core$n2) else list(sampleSize = core$n1)
+  if (core$is_prop) { row$p1 <- core$p1; row$p0 <- core$p0 }
+  row$effectSize <- core$es; row$power <- core$target_power; row$alpha <- core$alpha
 
   cols <- lapply(seq_along(ord), function(i) {
     col <- all_cols[[ord[i]]]
@@ -1216,10 +1151,6 @@ pwr_synthetic_dataset_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     col_title <- "True effect size"
   }
 
-  pows <- c("\u226450%", "50% \u2013 80%", "80% \u2013 95%", "\u226595%")
-  descs <- c("Likely miss", "Good chance of missing", "Probably detect", "Almost surely detect")
-  rows <- lapply(seq_len(4L), function(i) list(es = es_txt[i], power = pows[i], desc = descs[i]))
-
   report$table(
     id      = "power_by_effect_size_table",
     title   = tbl_title,
@@ -1228,7 +1159,12 @@ pwr_synthetic_dataset_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
       jaspNg::jasp_col("power", "Power to detect", "string"),
       jaspNg::jasp_col("desc", "Description", "string")
     ),
-    rows    = rows
+    rows    = data.frame(
+      es    = es_txt,
+      power = c("\u226450%", "50% \u2013 80%", "80% \u2013 95%", "\u226595%"),
+      desc  = c("Likely miss", "Good chance of missing", "Probably detect", "Almost surely detect"),
+      stringsAsFactors = FALSE
+    )
   )
 }
 
@@ -1288,95 +1224,54 @@ Power <- jaspNg::jasp_analysis(
   }
 
   dims <- .pwr_plot_dims(opts$plot_width, opts$plot_height, 480L, 350L)
-
-  if (isTRUE(opts$power_contour)) {
-    grid <- tryCatch(pwr_contour_step(core), error = function(e) e)
-    if (inherits(grid, "error")) {
-      report$callout("power_contour_error", .pwr_clean_error(grid), level = "warning", title = "Power Contour")
+  emit_pwr_plot <- function(enabled, id, title, err_id, step_fn, spec_fn, text_id, text_str, h = dims$height) {
+    if (!isTRUE(enabled)) return(invisible(NULL))
+    dat <- tryCatch(step_fn(), error = function(e) e)
+    if (inherits(dat, "error")) {
+      report$callout(err_id, .pwr_clean_error(dat), level = "warning", title = title)
     } else {
-      report$plot(
-        "power_contour",
-        "Power Contour",
-        .pwr_plot_contour(grid, opts$test, width = dims$width, height = dims$height),
-        width = dims$width, height = dims$height
-      )
-      if (isTRUE(opts$text)) {
-        report$text(
-          "power_contour_text",
-          "The power contour plot shows how the sensitivity of the test changes with the hypothetical effect size and the sample sizes in the design. The dashed lines and point mark the specified design."
-        )
-      }
+      report$plot(id, title, spec_fn(dat), width = dims$width, height = h)
+      if (isTRUE(opts$text)) report$text(text_id, text_str)
     }
   }
 
-  if (isTRUE(opts$power_by_effect_size)) {
-    ces <- tryCatch(pwr_curve_es_step(core), error = function(e) e)
-    if (inherits(ces, "error")) {
-      report$callout("power_curve_es_error", .pwr_clean_error(ces), level = "warning", title = "Power Curve by Effect Size")
-    } else {
-      report$plot(
-        "power_curve_es",
-        "Power Curve by Effect Size",
-        .pwr_plot_curve_es(ces, opts$test, width = dims$width, height = dims$height),
-        width = dims$width, height = dims$height
-      )
-      if (isTRUE(opts$text)) {
-        report$text(
-          "power_curve_es_text",
-          sprintf(
-            "The power curve shows how statistical power increases with effect size (%s = %s achieves power %s at \u03B1 = %s).",
-            .pwr_es_symbol(opts$test), .pwr_fmt_num3(core$es), .pwr_fmt_num3(core$actual_power), .pwr_fmt_sig4(core$alpha)
-          )
-        )
-      }
-    }
-  }
+  es_sym <- .pwr_es_symbol(opts$test)
+  es_title <- if (.pwr_is_var_test(opts$test)) sprintf("Hypothetical variance ratio (%s)", es_sym) else sprintf("Hypothetical effect size (%s)", es_sym)
+  n_title <- if (.pwr_is_two_sample_test(opts$test)) "Sample size (group 1)" else "Sample size (N)"
 
-  if (isTRUE(opts$power_by_sample_size)) {
-    cn <- tryCatch(pwr_curve_n_step(core), error = function(e) e)
-    if (inherits(cn, "error")) {
-      report$callout("power_curve_n_error", .pwr_clean_error(cn), level = "warning", title = "Power Curve by N")
-    } else {
-      report$plot(
-        "power_curve_n",
-        "Power Curve by N",
-        .pwr_plot_curve_n(cn, opts$test, log_x = isTRUE(opts$log_sample_size), width = dims$width, height = dims$height),
-        width = dims$width, height = dims$height
-      )
-      if (isTRUE(opts$text)) {
-        report$text(
-          "power_curve_n_text",
-          sprintf(
-            "The power curve by sample size illustrates how sensitivity increases with N (N = %d achieves power %s).",
-            core$n1, .pwr_fmt_num3(core$actual_power)
-          )
-        )
-      }
-    }
-  }
-
-  if (isTRUE(opts$power_demonstration)) {
-    demo <- tryCatch(pwr_demo_step(core), error = function(e) e)
-    if (inherits(demo, "error")) {
-      report$callout("power_demo_error", .pwr_clean_error(demo), level = "warning", title = "Power Demonstration")
-    } else {
-      report$plot(
-        "power_demonstration",
-        "Power Demonstration",
-        .pwr_plot_demonstration(demo, opts$test, width = dims$width, height = min(dims$height, 320L)),
-        width = dims$width, height = min(dims$height, 320L)
-      )
-      if (isTRUE(opts$text)) {
-        report$text(
-          "power_demonstration_text",
-          sprintf(
-            "The figure shows the sampling distributions under the null hypothesis (H\u2080) and the alternative hypothesis (H\u2081) with vertical dashed critical thresholds at \u03B1 = %s (power = %s).",
-            .pwr_fmt_sig4(core$alpha), .pwr_fmt_num3(core$actual_power)
-          )
-        )
-      }
-    }
-  }
+  emit_pwr_plot(
+    opts$power_contour, "power_contour", "Power Contour", "power_contour_error",
+    function() pwr_contour_step(core),
+    function(grid) .pwr_plot_contour(grid, opts$test, width = dims$width, height = dims$height),
+    "power_contour_text",
+    "The power contour plot shows how the sensitivity of the test changes with the hypothetical effect size and the sample sizes in the design. The dashed lines and point mark the specified design."
+  )
+  emit_pwr_plot(
+    opts$power_by_effect_size, "power_curve_es", "Power Curve by Effect Size", "power_curve_es_error",
+    function() pwr_curve_es_step(core),
+    function(ces) .pwr_plot_curve(ces, es_title, ces$d_min, ces$d_max, ces$design_d, log_x = FALSE, width = dims$width, height = dims$height),
+    "power_curve_es_text",
+    sprintf("The power curve shows how statistical power increases with effect size (%s = %s achieves power %s at \u03B1 = %s).",
+            es_sym, .pwr_fmt_num3(core$es), .pwr_fmt_num3(core$actual_power), .pwr_fmt_sig4(core$alpha))
+  )
+  emit_pwr_plot(
+    opts$power_by_sample_size, "power_curve_n", "Power Curve by N", "power_curve_n_error",
+    function() pwr_curve_n_step(core),
+    function(cn) .pwr_plot_curve(cn, n_title, cn$n_min, cn$n_max, cn$design_n, log_x = isTRUE(opts$log_sample_size), width = dims$width, height = dims$height),
+    "power_curve_n_text",
+    sprintf("The power curve by sample size illustrates how sensitivity increases with N (N = %d achieves power %s).",
+            core$n1, .pwr_fmt_num3(core$actual_power))
+  )
+  demo_h <- min(dims$height, 320L)
+  emit_pwr_plot(
+    opts$power_demonstration, "power_demonstration", "Power Demonstration", "power_demo_error",
+    function() pwr_demo_step(core),
+    function(demo) .pwr_plot_demonstration(demo, opts$test, width = dims$width, height = demo_h),
+    "power_demonstration_text",
+    sprintf("The figure shows the sampling distributions under the null hypothesis (H\u2080) and the alternative hypothesis (H\u2081) with vertical dashed critical thresholds at \u03B1 = %s (power = %s).",
+            .pwr_fmt_sig4(core$alpha), .pwr_fmt_num3(core$actual_power)),
+    h = demo_h
+  )
 
   if (isTRUE(opts$save_dataset)) {
     syn <- tryCatch(
@@ -1397,8 +1292,7 @@ Power <- jaspNg::jasp_analysis(
     if (inherits(syn, "error")) {
       report$callout("synthetic_dataset_error", .pwr_clean_error(syn), level = "warning", title = "Synthetic Dataset")
     } else {
-      ds_title <- trimws(as.character(opts$save_path %||% "")[1L])
-      if (!nzchar(ds_title)) ds_title <- "Synthetic Power Dataset"
+      ds_title <- jaspNg::jasp_cell_str(opts$save_path, default = "Synthetic Power Dataset")
 
       report$output_dataset(
         key          = "synthetic_dataset",

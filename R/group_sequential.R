@@ -116,12 +116,7 @@
 
 .gsd_parse_timing <- function(timing_mode, number_of_looks, timing_text) {
   if (identical(timing_mode, "even")) return(1)
-  vals <- unlist(strsplit(as.character(timing_text), "[,;[:space:]]+"))
-  vals <- vals[nzchar(vals)]
-  parsed <- suppressWarnings(as.numeric(vals))
-  if (length(parsed) == 0L || any(!is.finite(parsed))) {
-    stop("The information fraction schedule must contain only finite numeric values.")
-  }
+  parsed <- .pwr_parse_num_list(timing_text, "information fraction schedule")
   k <- as.integer(number_of_looks)
   if (!(length(parsed) %in% c(k - 1L, k))) {
     stop("The information fraction schedule must contain K or K - 1 values.")
@@ -339,7 +334,7 @@
 # ── Cached Compute Step ───────────────────────────────────────────────────────
 
 gsd_compute_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(params) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     s <- params
     s$testType <- .gsd_test_type(s$designType)
     if (!is.finite(s$alpha) || s$alpha <= 0 || s$alpha >= 1) stop("\u03B1 must be in (0, 1).")
@@ -810,24 +805,19 @@ GroupSequentialDesign <- jaspNg::jasp_analysis(
   if (isTRUE(opts$crossing_probabilities_table)) {
     fc_cols <- list(jaspNg::jasp_col("under", "Assumption", "string"))
     if (has_lower) fc_cols[[length(fc_cols) + 1L]] <- jaspNg::jasp_col("lower", lower_cross_lbl, "number")
-    fc_cols[[length(fc_cols) + 1L]] <- jaspNg::jasp_col("upper", "Cross Efficacy Bound", "number")
-    fc_cols[[length(fc_cols) + 1L]] <- jaspNg::jasp_col("noCrossing", "No Boundary Crossing", "number")
-
-    mk_fc_row <- function(lbl, lo, up) {
-      rw <- list(under = lbl)
-      if (has_lower) rw$lower <- lo
-      rw$upper <- up
-      rw$noCrossing <- no_cross(lo, up)
-      rw
-    }
+    fc_cols <- c(fc_cols, list(
+      jaspNg::jasp_col("upper", "Cross Efficacy Bound", "number"),
+      jaspNg::jasp_col("noCrossing", "No Boundary Crossing", "number")
+    ))
+    fc_df <- data.frame(under = c("H\u2080", "H\u2081"), stringsAsFactors = FALSE)
+    if (has_lower) fc_df$lower <- c(h0_lo_cum[k], h1_lo_cum[k])
+    fc_df$upper <- c(h0_up_cum[k], h1_up_cum[k])
+    fc_df$noCrossing <- c(no_cross(h0_lo_cum[k], h0_up_cum[k]), no_cross(h1_lo_cum[k], h1_up_cum[k]))
     report$table(
       id        = "gsd_final_crossing",
       title     = "Final Boundary Crossing Probabilities",
       columns   = fc_cols,
-      rows      = list(
-        mk_fc_row("H\u2080", h0_lo_cum[k], h0_up_cum[k]),
-        mk_fc_row("H\u2081", h1_lo_cum[k], h1_up_cum[k])
-      ),
+      rows      = fc_df,
       footnotes = "Probabilities are cumulative through the final planned look."
     )
   }
@@ -840,21 +830,18 @@ GroupSequentialDesign <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("timing", "Information Fraction", "number"),
       jaspNg::jasp_col("information", info_lbls$look, "number")
     )
+    ls_df <- data.frame(look = seq_len(k), timing = des$timing, information = des$n_I)
     if (has_cal) {
-      ls_cols[[4L]] <- jaspNg::jasp_col("analysisTime", "Expected Analysis Time", "number")
-      ls_cols[[5L]] <- jaspNg::jasp_col("expectedSubjects", "Expected Enrolled Subjects", "number")
-      ls_cols[[6L]] <- jaspNg::jasp_col("expectedEvents", "Expected Accrued Events", "number")
+      ls_cols <- c(ls_cols, list(
+        jaspNg::jasp_col("analysisTime", "Expected Analysis Time", "number"),
+        jaspNg::jasp_col("expectedSubjects", "Expected Enrolled Subjects", "number"),
+        jaspNg::jasp_col("expectedEvents", "Expected Accrued Events", "number")
+      ))
+      ls_df$analysisTime <- des$surv_T_by_look
+      ls_df$expectedSubjects <- des$surv_subjects_by_look
+      ls_df$expectedEvents <- des$surv_events_by_look
     }
-    ls_rows <- lapply(seq_len(k), function(i) {
-      rw <- list(look = i, timing = des$timing[i], information = des$n_I[i])
-      if (has_cal) {
-        rw$analysisTime <- des$surv_T_by_look[i]
-        rw$expectedSubjects <- des$surv_subjects_by_look[i]
-        rw$expectedEvents <- des$surv_events_by_look[i]
-      }
-      rw
-    })
-    report$table("gsd_look_schedule", "Look Schedule", columns = ls_cols, rows = ls_rows,
+    report$table("gsd_look_schedule", "Look Schedule", columns = ls_cols, rows = ls_df,
                  footnotes = .gsd_sample_size_footnote(s))
 
     up_ot <- if (des$test_type == 1L) "Efficacy Bound" else "Upper Efficacy Bound"
@@ -865,23 +852,20 @@ GroupSequentialDesign <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("upperZ", "Z", "number", overtitle = up_ot),
       jaspNg::jasp_col("upperP", "Upper-tail p", "pvalue", overtitle = up_ot)
     )
+    b_df <- data.frame(
+      look   = seq_len(k),
+      timing = des$timing,
+      upperZ = des$upper_bound,
+      upperP = stats::pnorm(des$upper_bound, lower.tail = FALSE)
+    )
     if (has_lower) {
-      b_cols[[5L]] <- jaspNg::jasp_col("lowerZ", "Z", "number", overtitle = lo_ot)
-      b_cols[[6L]] <- jaspNg::jasp_col("lowerP", "Lower-tail p", "pvalue", overtitle = lo_ot)
+      b_cols <- c(b_cols, list(
+        jaspNg::jasp_col("lowerZ", "Z", "number", overtitle = lo_ot),
+        jaspNg::jasp_col("lowerP", "Lower-tail p", "pvalue", overtitle = lo_ot)
+      ))
+      b_df$lowerZ <- des$lower_bound
+      b_df$lowerP <- stats::pnorm(des$lower_bound)
     }
-    b_rows <- lapply(seq_len(k), function(i) {
-      rw <- list(
-        look   = i,
-        timing = des$timing[i],
-        upperZ = des$upper_bound[i],
-        upperP = stats::pnorm(des$upper_bound[i], lower.tail = FALSE)
-      )
-      if (has_lower) {
-        rw$lowerZ <- des$lower_bound[i]
-        rw$lowerP <- stats::pnorm(des$lower_bound[i])
-      }
-      rw
-    })
     b_fns <- c(
       "Nominal p values are one-sided tail areas for crossing the displayed Z-boundary.",
       sprintf("Upper boundary family: %s.", .gsd_boundary_label(s$upperBoundary, des$test_type))
@@ -889,63 +873,64 @@ GroupSequentialDesign <- jaspNg::jasp_analysis(
     if (des$test_type %in% c(3L, 4L)) {
       b_fns <- c(b_fns, sprintf("Lower futility boundary family: %s.", .gsd_boundary_label(s$lowerBoundary, des$test_type)))
     }
-    report$table("gsd_stopping_boundaries", "Stopping Boundaries", columns = b_cols, rows = b_rows, footnotes = b_fns)
+    report$table("gsd_stopping_boundaries", "Stopping Boundaries", columns = b_cols, rows = b_df, footnotes = b_fns)
   }
 
   # 5. Look-by-Look Crossing Probabilities
   if (isTRUE(opts$crossing_probabilities_table)) {
     cc_cols <- list(jaspNg::jasp_col("look", "Look", "int"))
-    if (has_lower) cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h0LowerCumulative", lower_cross_lbl, "number", overtitle = "Under H\u2080")
-    cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h0UpperCumulative", "Cross Efficacy Bound", "number", overtitle = "Under H\u2080")
-    cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h0NoCrossing", "No Boundary Crossing Yet", "number", overtitle = "Under H\u2080")
-    if (has_lower) cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h1LowerCumulative", lower_cross_lbl, "number", overtitle = "Under H\u2081")
-    cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h1UpperCumulative", "Cross Efficacy Bound", "number", overtitle = "Under H\u2081")
-    cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h1NoCrossing", "No Boundary Crossing Yet", "number", overtitle = "Under H\u2081")
-
-    cc_rows <- lapply(seq_len(k), function(i) {
-      rw <- list(look = i)
-      if (has_lower) rw$h0LowerCumulative <- h0_lo_cum[i]
-      rw$h0UpperCumulative <- h0_up_cum[i]
-      rw$h0NoCrossing <- no_cross(h0_lo_cum[i], h0_up_cum[i])
-      if (has_lower) rw$h1LowerCumulative <- h1_lo_cum[i]
-      rw$h1UpperCumulative <- h1_up_cum[i]
-      rw$h1NoCrossing <- no_cross(h1_lo_cum[i], h1_up_cum[i])
-      rw
-    })
+    cc_df <- data.frame(look = seq_len(k))
+    if (has_lower) {
+      cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h0LowerCumulative", lower_cross_lbl, "number", overtitle = "Under H\u2080")
+      cc_df$h0LowerCumulative <- h0_lo_cum
+    }
+    cc_cols <- c(cc_cols, list(
+      jaspNg::jasp_col("h0UpperCumulative", "Cross Efficacy Bound", "number", overtitle = "Under H\u2080"),
+      jaspNg::jasp_col("h0NoCrossing", "No Boundary Crossing Yet", "number", overtitle = "Under H\u2080")
+    ))
+    cc_df$h0UpperCumulative <- h0_up_cum
+    cc_df$h0NoCrossing <- no_cross(h0_lo_cum, h0_up_cum)
+    if (has_lower) {
+      cc_cols[[length(cc_cols) + 1L]] <- jaspNg::jasp_col("h1LowerCumulative", lower_cross_lbl, "number", overtitle = "Under H\u2081")
+      cc_df$h1LowerCumulative <- h1_lo_cum
+    }
+    cc_cols <- c(cc_cols, list(
+      jaspNg::jasp_col("h1UpperCumulative", "Cross Efficacy Bound", "number", overtitle = "Under H\u2081"),
+      jaspNg::jasp_col("h1NoCrossing", "No Boundary Crossing Yet", "number", overtitle = "Under H\u2081")
+    ))
+    cc_df$h1UpperCumulative <- h1_up_cum
+    cc_df$h1NoCrossing <- no_cross(h1_lo_cum, h1_up_cum)
     report$table(
       "gsd_cumulative_crossing",
       "Cumulative Boundary Crossing Probabilities by Look",
       columns   = cc_cols,
-      rows      = cc_rows,
+      rows      = cc_df,
       footnotes = "Cumulative probabilities show the probability that a boundary has been crossed by each look."
     )
 
     sc_cols <- list(jaspNg::jasp_col("look", "Look", "int"))
-    if (has_lower) sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h0Lower", lower_cross_lbl, "number", overtitle = "Under H\u2080")
+    sc_df <- data.frame(look = seq_len(k))
+    if (has_lower) {
+      sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h0Lower", lower_cross_lbl, "number", overtitle = "Under H\u2080")
+      sc_df$h0Lower <- des$h0_lower
+    }
     sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h0Upper", "Cross Efficacy Bound", "number", overtitle = "Under H\u2080")
-    if (has_lower) sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h1Lower", lower_cross_lbl, "number", overtitle = "Under H\u2081")
+    sc_df$h0Upper <- des$h0_upper
+    if (has_lower) {
+      sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h1Lower", lower_cross_lbl, "number", overtitle = "Under H\u2081")
+      sc_df$h1Lower <- des$h1_lower
+    }
     sc_cols[[length(sc_cols) + 1L]] <- jaspNg::jasp_col("h1Upper", "Cross Efficacy Bound", "number", overtitle = "Under H\u2081")
-    sc_rows <- lapply(seq_len(k), function(i) {
-      rw <- list(look = i)
-      if (has_lower) rw$h0Lower <- des$h0_lower[i]
-      rw$h0Upper <- des$h0_upper[i]
-      if (has_lower) rw$h1Lower <- des$h1_lower[i]
-      rw$h1Upper <- des$h1_upper[i]
-      rw
-    })
+    sc_df$h1Upper <- des$h1_upper
     report$table(
       "gsd_stagewise_crossing",
       "New Boundary Crossings by Look",
       columns   = sc_cols,
-      rows      = sc_rows,
+      rows      = sc_df,
       footnotes = "New crossing probabilities isolate boundary crossings that first occur at the given look."
     )
 
     if (des$test_type == 4L && any(is.finite(des$falseposnb))) {
-      nb_cum <- cumsum(des$falseposnb)
-      nb_rows <- lapply(seq_len(k), function(i) {
-        list(look = i, upperNonBinding = des$falseposnb[i], upperNonBindingCumulative = nb_cum[i])
-      })
       report$table(
         "gsd_nonbinding_type1",
         "Non-Binding Type I Error Accounting",
@@ -954,7 +939,11 @@ GroupSequentialDesign <- jaspNg::jasp_analysis(
           jaspNg::jasp_col("upperNonBinding", "Stagewise Efficacy Crossing", "number"),
           jaspNg::jasp_col("upperNonBindingCumulative", "Cumulative Efficacy Crossing", "number")
         ),
-        rows = nb_rows,
+        rows = data.frame(
+          look                      = seq_len(k),
+          upperNonBinding           = des$falseposnb,
+          upperNonBindingCumulative = cumsum(des$falseposnb)
+        ),
         footnotes = "These probabilities evaluate Type I error for the efficacy rule when crossing the futility bound does not force stopping."
       )
     }

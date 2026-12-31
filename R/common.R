@@ -3,17 +3,6 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-# Guard against any graphics device opening so zero `Rplots.pdf` files leak.
-.pwr_with_null_device <- function(expr) {
-  grDevices::pdf(NULL)
-  on.exit(grDevices::dev.off(), add = TRUE)
-  force(expr)
-}
-
-.pwr_null_or_empty <- function(x) {
-  is.null(x) || length(x) == 0L || (is.character(x) && all(is.na(x) | !nzchar(trimws(x))))
-}
-
 # For hybrid `input_mode = "multi"` analyses: return first jasp_dataset or NULL when 0-input.
 .pwr_first_dataset <- function(datasets) {
   if (inherits(datasets, "jasp_dataset")) return(datasets)
@@ -26,18 +15,13 @@
 
 .pwr_clean_error <- function(err) {
   msg <- if (inherits(err, "condition")) conditionMessage(err) else as.character(err)
-  msg <- paste(msg, collapse = " ")
-  msg <- gsub("\n", " ", msg, fixed = TRUE)
-  msg <- sub("^Error[^:]*:\\s*", "", msg)
-  trimws(msg)
+  msg <- gsub("\n", " ", paste(msg, collapse = " "), fixed = TRUE)
+  trimws(sub("^Error[^:]*:\\s*", "", msg))
 }
 
 .pwr_clamp_prob <- function(x) {
   x <- as.numeric(x)
-  out <- rep(NA_real_, length(x))
-  ok <- is.finite(x)
-  out[ok] <- pmax(0.0, pmin(1.0, x[ok]))
-  out
+  ifelse(is.finite(x), pmin(pmax(x, 0.0), 1.0), NA_real_)
 }
 
 .pwr_fmt_sig4 <- function(x) {
@@ -80,15 +64,22 @@
 }
 
 .pwr_format_r_call <- function(fn_name, args) {
-  vals <- vapply(args, .pwr_format_r_value, character(1L))
-  .pwr_format_r_call_values(fn_name, vals)
+  .pwr_format_r_call_values(fn_name, vapply(args, .pwr_format_r_value, character(1L)))
 }
 
-.pwr_resolve_palette <- function(palette_name, n) {
-  n_eff <- max(1L, as.integer(n))
-  pal_key <- trimws(as.character(palette_name %||% "colorblind")[1L])
-  if (!nzchar(pal_key)) pal_key <- "colorblind"
-  jaspGraphsNg::jg_resolve_discrete_palette(pal_key, n_eff)
+.pwr_parse_num_list <- function(text, label, integer = FALSE) {
+  vals <- unlist(strsplit(as.character(text), "[,;[:space:]]+"))
+  vals <- vals[nzchar(vals)]
+  if (length(vals) == 0L) {
+    stop(sprintf("The %s must contain only finite numeric values.", label))
+  }
+  coerced <- jaspNg::jasp_coerce_numeric(
+    vals, label = label, allow_na = FALSE, allow_inf = FALSE, error_mode = "list"
+  )
+  if (!isTRUE(coerced$ok) || length(coerced$value) == 0L) {
+    stop(sprintf("The %s must contain only finite numeric values.", label))
+  }
+  if (isTRUE(integer)) as.integer(ceiling(coerced$value)) else coerced$value
 }
 
 .pwr_vl_legend <- function(legend_position, title = NULL) {
@@ -108,40 +99,16 @@
 
 .pwr_vl_dash_scale <- function(domain, patterns) {
   jaspGraphsNg::vl_scale(
-    domain = as.list(as.character(domain)),
-    range  = I(lapply(patterns, function(p) I(as.numeric(p))))
+    domain = as.character(domain),
+    range  = lapply(patterns, function(p) I(as.numeric(p)))
   )
-}
-
-.pwr_vl_color_scale <- function(domain, colors) {
-  jaspGraphsNg::vl_scale(
-    domain = as.list(as.character(domain)),
-    range  = as.list(as.character(colors))
-  )
-}
-
-.pwr_df_to_row_list <- function(df) {
-  if (is.null(df) || nrow(df) == 0L) return(list())
-  cols <- names(df)
-  n <- nrow(df)
-  out <- vector("list", n)
-  for (i in seq_len(n)) {
-    rec <- vector("list", length(cols))
-    names(rec) <- cols
-    for (cn in cols) {
-      val <- df[[cn]][i]
-      if (is.factor(val)) val <- as.character(val)
-      rec[[cn]] <- val
-    }
-    out[[i]] <- rec
-  }
-  out
 }
 
 .pwr_plot_dims <- function(width, height, default_w = 480L, default_h = 350L) {
-  w <- suppressWarnings(as.integer(width %||% default_w))
-  h <- suppressWarnings(as.integer(height %||% default_h))
-  if (is.na(w) || w < 200L) w <- as.integer(default_w)
-  if (is.na(h) || h < 180L) h <- as.integer(default_h)
-  list(width = w, height = h)
+  w <- jaspNg::jasp_cell_int(width) %||% as.integer(default_w)
+  h <- jaspNg::jasp_cell_int(height) %||% as.integer(default_h)
+  list(
+    width  = if (w < 200L) as.integer(default_w) else w,
+    height = if (h < 180L) as.integer(default_h) else h
+  )
 }

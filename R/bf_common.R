@@ -241,11 +241,9 @@
 .bf_analysis_prior_plot_label <- function(under) if (under == "h0") "Analysis Prior Under H\u2080" else "Analysis Prior Under H\u2081"
 
 .bf_threshold_label <- function(s, target) {
-  if (target == "h1") {
-    sprintf("BF\u2081\u2080 \u2265 %s", .pwr_fmt_sig4(s$conclusiveEvidenceThresholdH1))
-  } else {
-    sprintf("BF\u2080\u2081 \u2265 %s", .pwr_fmt_sig4(s$conclusiveEvidenceThresholdH0))
-  }
+  hdr <- jaspBayesNg::jb_bf_header(if (target == "h1") "BF10" else "BF01")
+  thr <- if (target == "h1") s$conclusiveEvidenceThresholdH1 else s$conclusiveEvidenceThresholdH0
+  sprintf("%s \u2265 %s", hdr, .pwr_fmt_sig4(thr))
 }
 
 .bf_basis_target <- function(basis, under) {
@@ -468,60 +466,62 @@
     x_range <- c(x_range[1L] - pad, x_range[2L] + pad)
     xx <- seq(x_range[1L], x_range[2L], length.out = pts)
 
+    add_one_sided <- function(dens_vec, d_cut, tail_p, cutoff, gt, lbl) {
+      norm_v <- max(tail_p, 1e-12)
+      d_at <- d_cut / norm_v
+      .bf_prior_density_rows(
+        xx, dens_vec / norm_v, lbl,
+        lower = if (gt) cutoff else -Inf, upper = if (gt) Inf else cutoff,
+        lower_d = if (gt) d_at else NULL, upper_d = if (gt) NULL else d_at
+      )
+    }
+
     d_rows <- list()
     if (inc_a) {
+      nv <- s$nullValue
       if (s$isZTest) {
         if (s$analysisPriorDistribution == "normal") {
-          pm <- .bf_z_pm(s); psd <- .bf_z_psd(s); nv <- s$nullValue
+          pm <- .bf_z_pm(s); psd <- .bf_z_psd(s)
+          raw_d <- stats::dnorm(xx, pm, psd); d_cut <- stats::dnorm(nv, pm, psd)
           if (isTRUE(s$isDirectionalZTest)) {
             h1_gt <- identical(s$alternative, "greater")
             for (u in c("h1", "h0")) {
               gt <- if (u == "h1") h1_gt else !h1_gt
-              norm_v <- max(if (gt) stats::pnorm(nv, pm, psd, lower.tail = FALSE) else stats::pnorm(nv, pm, psd), 1e-12)
-              d_at <- stats::dnorm(nv, pm, psd) / norm_v
-              d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(
-                xx, stats::dnorm(xx, pm, psd) / norm_v, .bf_analysis_prior_plot_label(u),
-                lower = if (gt) nv else -Inf, upper = if (gt) Inf else nv,
-                lower_d = if (gt) d_at else NULL, upper_d = if (gt) NULL else d_at
-              )
+              tp <- if (gt) stats::pnorm(nv, pm, psd, lower.tail = FALSE) else stats::pnorm(nv, pm, psd)
+              d_rows[[length(d_rows) + 1L]] <- add_one_sided(raw_d, d_cut, tp, nv, gt, .bf_analysis_prior_plot_label(u))
             }
           } else if (s$alternative != "two.sided") {
             gt <- identical(s$alternative, "greater")
-            norm_v <- max(if (gt) stats::pnorm(nv, pm, psd, lower.tail = FALSE) else stats::pnorm(nv, pm, psd), 1e-12)
-            d_at <- stats::dnorm(nv, pm, psd) / norm_v
-            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(
-              xx, stats::dnorm(xx, pm, psd) / norm_v, .bf_analysis_prior_plot_label("h1"),
-              lower = if (gt) nv else -Inf, upper = if (gt) Inf else nv,
-              lower_d = if (gt) d_at else NULL, upper_d = if (gt) NULL else d_at
-            )
-          } else {
-            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, stats::dnorm(xx, pm, psd), .bf_analysis_prior_plot_label("h1"))
-          }
-        } else if (s$analysisPriorDistribution %in% c("normalMomentMode", "normalMomentSpread")) {
-          nv <- s$nullValue; sp <- .bf_moment_spread(s)
-          raw_d <- ((xx - nv)^2 / sp^2) * stats::dnorm(xx, mean = nv, sd = sp)
-          if (s$alternative == "greater") {
-            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, 2 * raw_d, .bf_analysis_prior_plot_label("h1"), lower = nv)
-          } else if (s$alternative == "less") {
-            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, 2 * raw_d, .bf_analysis_prior_plot_label("h1"), upper = nv)
+            tp <- if (gt) stats::pnorm(nv, pm, psd, lower.tail = FALSE) else stats::pnorm(nv, pm, psd)
+            d_rows[[length(d_rows) + 1L]] <- add_one_sided(raw_d, d_cut, tp, nv, gt, .bf_analysis_prior_plot_label("h1"))
           } else {
             d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, raw_d, .bf_analysis_prior_plot_label("h1"))
+          }
+        } else if (s$analysisPriorDistribution %in% c("normalMomentMode", "normalMomentSpread")) {
+          sp <- .bf_moment_spread(s)
+          raw_d <- ((xx - nv)^2 / sp^2) * stats::dnorm(xx, mean = nv, sd = sp)
+          if (s$alternative == "two.sided") {
+            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, raw_d, .bf_analysis_prior_plot_label("h1"))
+          } else {
+            gt <- identical(s$alternative, "greater")
+            d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(
+              xx, 2 * raw_d, .bf_analysis_prior_plot_label("h1"),
+              lower = if (gt) nv else -Inf, upper = if (gt) Inf else nv
+            )
           }
         }
       } else {
         # t-test Cauchy / Student-t prior
-        loc <- s$tPriorLocation; sc <- s$tPriorScale; df_t <- .bf_t_df(s); nv <- s$nullValue
+        loc <- s$tPriorLocation; sc <- s$tPriorScale; df_t <- .bf_t_df(s)
         raw_d <- stats::dt((xx - loc) / sc, df = df_t) / sc
         if (s$alternative == "two.sided") {
           d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, raw_d, .bf_analysis_prior_plot_label("h1"))
-        } else if (s$alternative == "greater") {
-          norm_v <- max(1 - stats::pt((nv - loc) / sc, df = df_t), 1e-12)
-          d_at <- (stats::dt((nv - loc) / sc, df = df_t) / sc) / norm_v
-          d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, raw_d / norm_v, .bf_analysis_prior_plot_label("h1"), lower = nv, lower_d = d_at)
         } else {
-          norm_v <- max(stats::pt((nv - loc) / sc, df = df_t), 1e-12)
-          d_at <- (stats::dt((nv - loc) / sc, df = df_t) / sc) / norm_v
-          d_rows[[length(d_rows) + 1L]] <- .bf_prior_density_rows(xx, raw_d / norm_v, .bf_analysis_prior_plot_label("h1"), upper = nv, upper_d = d_at)
+          gt <- identical(s$alternative, "greater")
+          tp <- if (gt) 1 - stats::pt((nv - loc) / sc, df = df_t) else stats::pt((nv - loc) / sc, df = df_t)
+          d_rows[[length(d_rows) + 1L]] <- add_one_sided(
+            raw_d, stats::dt((nv - loc) / sc, df = df_t) / sc, tp, nv, gt, .bf_analysis_prior_plot_label("h1")
+          )
         }
       }
     }
@@ -634,19 +634,53 @@
   }
 }
 
+.bf_emit_evidence_plot <- function(report, df, id_base, base_title,
+                                    x_field, x_label, y_label,
+                                    log_x, show_points, x_domain = NULL,
+                                    s, opts, show_targets = FALSE) {
+  dims <- .pwr_plot_dims(opts$plot_width, opts$plot_height, 520L, 350L)
+  if (isTRUE(opts$combine_h1_h0_figures)) {
+    tlines <- if (isTRUE(show_targets)) c(.bf_target_power(s, "h1"), .bf_target_power(s, "h0")) else numeric(0)
+    spec <- .bfd_plot_evidence_curve(
+      df, x_field = x_field, x_label = x_label, y_label = y_label,
+      log_x = isTRUE(log_x), target_lines = tlines, show_points = isTRUE(show_points),
+      x_domain = x_domain, legend_pos = opts$legend_position, palette = opts$color_palette,
+      width = dims$width, height = dims$height
+    )
+    report$plot(id_base, base_title, spec, width = dims$width, height = dims$height)
+  } else {
+    for (u in c("h1", "h0")) {
+      sub_df <- df[df$under == .bf_under_label(u), , drop = FALSE]
+      if (nrow(sub_df) == 0L) next
+      tlines <- if (isTRUE(show_targets)) .bf_target_power(s, u) else numeric(0)
+      spec <- .bfd_plot_evidence_curve(
+        sub_df, x_field = x_field, x_label = x_label, y_label = y_label,
+        log_x = isTRUE(log_x), target_lines = tlines, show_points = isTRUE(show_points),
+        x_domain = x_domain, legend_pos = opts$legend_position, palette = opts$color_palette,
+        width = dims$width, height = dims$height
+      )
+      report$plot(
+        paste0(id_base, "_", u),
+        sprintf("%s: %s", base_title, .bf_design_prior_under_label(u)),
+        spec, width = dims$width, height = dims$height
+      )
+    }
+  }
+}
+
 # ── Observed Data Analysis (Summary Stats + D11 Dataset Columns) ──────────────
 
 .bf_observed_ready <- function(opts, s) {
   if (identical(opts$observed_data_analysis_input, "columns")) {
-    if (s$isBinomial) return(!.pwr_null_or_empty(opts$observed_proportion_variable))
+    if (s$isBinomial) return(!is.null(jaspNg::jasp_cell_str(opts$observed_proportion_variable)))
     if (s$isIndependentSamples) {
-      return(!.pwr_null_or_empty(opts$observed_dependent_variable) &&
-               !.pwr_null_or_empty(opts$observed_grouping_variable))
+      return(!is.null(jaspNg::jasp_cell_str(opts$observed_dependent_variable)) &&
+               !is.null(jaspNg::jasp_cell_str(opts$observed_grouping_variable)))
     }
     if (s$testType == "paired") {
       return(length(opts$observed_variable_pairs) > 0L)
     }
-    return(!.pwr_null_or_empty(opts$observed_variable))
+    return(!is.null(jaspNg::jasp_cell_str(opts$observed_variable)))
   }
 
   if (s$isBinomial) return((opts$observed_successes > 0L) || (opts$observed_failures > 0L))
@@ -757,14 +791,14 @@
   }
 
   if (s$isIndependentSamples) {
-    dv <- as.character(opts$observed_dependent_variable)[1L]
-    gv <- as.character(opts$observed_grouping_variable)[1L]
+    dv <- jaspNg::jasp_cell_str(opts$observed_dependent_variable) %||% ""
+    gv <- jaspNg::jasp_cell_str(opts$observed_grouping_variable) %||% ""
     if (!(dv %in% data$columns) || !(gv %in% data$columns)) {
       stop("Selected variables were not found in the dataset.")
     }
     sub <- data$select(c(dv, gv))
     df <- sub$to_data_frame()
-    y_raw <- jaspNg::jasp_to_numeric(df[[dv]])
+    y_raw <- jaspNg::jasp_coerce_numeric(df[[dv]], label = sub$display_name(dv), allow_na = TRUE, allow_inf = FALSE)
     g_raw <- df[[gv]]
     ok <- is.finite(y_raw) & !is.na(g_raw)
     y <- y_raw[ok]
@@ -805,14 +839,14 @@
 
   if (s$testType == "paired") {
     pair <- opts$observed_variable_pairs[[1L]]
-    c1 <- as.character(pair[[1L]])[1L]
-    c2 <- as.character(pair[[2L]])[1L]
+    c1 <- jaspNg::jasp_cell_str(pair[[1L]]) %||% ""
+    c2 <- jaspNg::jasp_cell_str(pair[[2L]]) %||% ""
     if (identical(c1, c2)) stop("Variable pair must contain two different variables.")
     if (!(c1 %in% data$columns) || !(c2 %in% data$columns)) stop("Paired variables were not found in the dataset.")
     sub <- data$select(c(c1, c2))
     df <- sub$to_data_frame()
-    v1 <- jaspNg::jasp_to_numeric(df[[c1]])
-    v2 <- jaspNg::jasp_to_numeric(df[[c2]])
+    v1 <- jaspNg::jasp_coerce_numeric(df[[c1]], label = sub$display_name(c1), allow_na = TRUE, allow_inf = FALSE)
+    v2 <- jaspNg::jasp_coerce_numeric(df[[c2]], label = sub$display_name(c2), allow_na = TRUE, allow_inf = FALSE)
     ok <- is.finite(v1) & is.finite(v2)
     diff_v <- v1[ok] - v2[ok]
     n <- length(diff_v)
@@ -835,11 +869,11 @@
   }
 
   # One-sample / General Z
-  col <- as.character(opts$observed_variable)[1L]
+  col <- jaspNg::jasp_cell_str(opts$observed_variable) %||% ""
   if (!(col %in% data$columns)) stop("Selected variable was not found in the dataset.")
   sub <- data$select(col)
   df <- sub$to_data_frame()
-  vals <- jaspNg::jasp_to_numeric(df[[col]])
+  vals <- jaspNg::jasp_coerce_numeric(df[[col]], label = sub$display_name(col), allow_na = TRUE, allow_inf = FALSE)
   vals <- vals[is.finite(vals)]
   n <- length(vals)
   m <- mean(vals)
@@ -862,7 +896,7 @@
 }
 
 .bf_compute_observed_bf <- function(s, summary) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     log_bf01 <- if (s$isBinomial) {
       bfpwr::binbf01(
         x = summary$successes, n = summary$trials, p0 = s$nullProportion,
@@ -897,7 +931,12 @@
       }
     }
     if (length(log_bf01) != 1L || is.na(log_bf01)) stop("Observed Bayes factor could not be computed.")
-    list(logBf01 = as.numeric(log_bf01), bf01 = exp(as.numeric(log_bf01)), bf10 = exp(-as.numeric(log_bf01)))
+    lbf01 <- as.numeric(log_bf01)
+    list(
+      logBf01 = lbf01,
+      bf01    = jaspBayesNg::jb_recode_bf(bf_type = "BF01", log_bf10 = -lbf01),
+      bf10    = jaspBayesNg::jb_recode_bf(bf_type = "BF10", log_bf10 = -lbf01)
+    )
   })
 }
 
@@ -952,8 +991,8 @@
     columns   = list(
       jaspNg::jasp_col("test", "Statistical Test", "string"),
       jaspNg::jasp_col("statistic", stat_lbl, stat_type),
-      jaspNg::jasp_col("bf10", "BF\u2081\u2080", "number"),
-      jaspNg::jasp_col("bf01", "BF\u2080\u2081", "number"),
+      jaspNg::jasp_col("bf10", jaspBayesNg::jb_bf_header("BF10"), "number"),
+      jaspNg::jasp_col("bf01", jaspBayesNg::jb_bf_header("BF01"), "number"),
       jaspNg::jasp_col(dec_key, dec_lbl, "string")
     ),
     rows      = list(row),
@@ -961,9 +1000,11 @@
   )
 
   if (is_col_mode && !is.null(summary$summary_type)) {
+    sum_id <- paste0(id_prefix, "_observed_summary")
+    est_lbl <- if (.bf_observed_uses_std(s)) "SMD" else "Estimate"
     if (summary$summary_type == "binomial") {
       report$table(
-        paste0(id_prefix, "_observed_summary"), "Summary Statistics",
+        sum_id, "Summary Statistics",
         columns = list(
           jaspNg::jasp_col("variable", "Variable", "string"),
           jaspNg::jasp_col("successes", "Successes", "int"),
@@ -975,46 +1016,39 @@
       )
     } else if (summary$summary_type == "independent") {
       report$table(
-        paste0(id_prefix, "_observed_summary"), "Summary Statistics",
+        sum_id, "Summary Statistics",
         columns = list(
           jaspNg::jasp_col("group", "Group", "string"),
           jaspNg::jasp_col("n", "N", "int"),
           jaspNg::jasp_col("mean", "Mean", "number"),
           jaspNg::jasp_col("sd", "SD", "number")
         ),
-        rows = list(
-          list(group = summary$group1, n = summary$n1, mean = summary$mean1, sd = summary$sd1),
-          list(group = summary$group2, n = summary$n2, mean = summary$mean2, sd = summary$sd2)
+        rows = data.frame(
+          group = c(summary$group1, summary$group2),
+          n     = as.integer(c(summary$n1, summary$n2)),
+          mean  = c(summary$mean1, summary$mean2),
+          sd    = c(summary$sd1, summary$sd2),
+          stringsAsFactors = FALSE
         )
       )
-    } else if (summary$summary_type == "paired") {
-      report$table(
-        paste0(id_prefix, "_observed_summary"), "Summary Statistics",
-        columns = list(
-          jaspNg::jasp_col("variable", "Variable", "string"),
-          jaspNg::jasp_col("n", "N", "int"),
-          jaspNg::jasp_col("meanDifference", "Mean Difference", "number"),
-          jaspNg::jasp_col("sdDifference", "SD Difference", "number"),
-          jaspNg::jasp_col("estimate", if (.bf_observed_uses_std(s)) "SMD" else "Estimate", "number"),
-          jaspNg::jasp_col("standardError", "SE", "number")
-        ),
-        rows = list(list(variable = summary$variable, n = summary$n,
-                         meanDifference = summary$meanDifference, sdDifference = summary$sdDifference,
-                         estimate = summary$estimate, standardError = summary$standardError))
-      )
     } else {
+      is_p <- identical(summary$summary_type, "paired")
+      m_key <- if (is_p) "meanDifference" else "mean"
+      s_key <- if (is_p) "sdDifference" else "sd"
+      rw <- list(variable = summary$variable, n = summary$n)
+      rw[[m_key]] <- summary[[m_key]]; rw[[s_key]] <- summary[[s_key]]
+      rw$estimate <- summary$estimate; rw$standardError <- summary$standardError
       report$table(
-        paste0(id_prefix, "_observed_summary"), "Summary Statistics",
+        sum_id, "Summary Statistics",
         columns = list(
           jaspNg::jasp_col("variable", "Variable", "string"),
           jaspNg::jasp_col("n", "N", "int"),
-          jaspNg::jasp_col("mean", "Mean", "number"),
-          jaspNg::jasp_col("sd", "SD", "number"),
-          jaspNg::jasp_col("estimate", if (.bf_observed_uses_std(s)) "SMD" else "Estimate", "number"),
+          jaspNg::jasp_col(m_key, if (is_p) "Mean Difference" else "Mean", "number"),
+          jaspNg::jasp_col(s_key, if (is_p) "SD Difference" else "SD", "number"),
+          jaspNg::jasp_col("estimate", est_lbl, "number"),
           jaspNg::jasp_col("standardError", "SE", "number")
         ),
-        rows = list(list(variable = summary$variable, n = summary$n, mean = summary$mean, sd = summary$sd,
-                         estimate = summary$estimate, standardError = summary$standardError))
+        rows = list(rw)
       )
     }
   }

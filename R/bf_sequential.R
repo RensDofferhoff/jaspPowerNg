@@ -6,14 +6,8 @@
 # ── Schedule Parsing & bfpwr Sequential Helpers ───────────────────────────────
 
 .bfsd_parse_schedule <- function(text, label, integer = FALSE) {
-  vals <- unlist(strsplit(as.character(text), "[,;[:space:]]+"))
-  vals <- vals[nzchar(vals)]
-  parsed <- suppressWarnings(as.numeric(vals))
-  if (length(parsed) == 0L || any(!is.finite(parsed))) {
-    stop(sprintf("The %s must contain only finite numeric values.", label))
-  }
+  parsed <- .pwr_parse_num_list(text, label, integer = integer)
   if (any(parsed <= 0)) stop(sprintf("The %s must contain only positive values.", label))
-  if (isTRUE(integer)) parsed <- as.integer(ceiling(parsed))
   parsed
 }
 
@@ -152,7 +146,7 @@
     list(strict = isTRUE(s$exactIntegrationOverAllRegions), trange = .bf_t_search_range(s)),
     .bfsd_int_args(s)
   )
-  suppressWarnings(do.call(bfpwr::ptbf01seq, args))
+  do.call(bfpwr::ptbf01seq, args)
 }
 
 .bfsd_extract_design <- function(des) {
@@ -209,7 +203,7 @@
 # ── Cached Sequential Compute Step ────────────────────────────────────────────
 
 bfsd_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards(suppress_warnings = TRUE, {
     if (!identical(s$calculationTarget, "sampleSize")) {
       n1_seq <- .bfsd_fixed_n1_schedule(s)
       n2_seq <- .bfsd_n2_schedule(s, n1_seq)
@@ -256,7 +250,7 @@ bfsd_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s) {
       )
       if (!identical(s$lookScheduleType, "increase")) s_args$search <- s$sampleSizeSearchStrategy
 
-      srch <- suppressWarnings(do.call(fn, c(base_args, s_args, sched_args, .bfsd_int_args(s))))
+      srch <- do.call(fn, c(base_args, s_args, sched_args, .bfsd_int_args(s)))
       max_n <- srch$maximumN
       if (length(max_n) != 1L || !is.finite(max_n) || is.null(srch$result)) {
         err_msg <- if (is.character(srch$error) && length(srch$error) > 0L && nzchar(srch$error[1L])) {
@@ -494,12 +488,12 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
     mk_sum_row <- function(u, ctx, av, ach) {
       rw <- list(designPrior = .bf_under_label(u), evidenceThreshold = .bf_threshold_label(s, u))
       if (isTRUE(core$is_search)) rw$targetProbability <- .bf_target_power(s, u)
-      rw$actualProbability <- if (av) ach else NA_real_
+      rw$actualProbability <- if (av) jaspNg::jasp_cell_num(ach) else NULL
       if (s$isIndependentSamples) {
-        rw$maximumN1 <- if (av) as.integer(max(ctx$n1Seq)) else NA_integer_
-        rw$maximumN2 <- if (av) as.integer(max(ctx$n2Seq)) else NA_integer_
+        rw$maximumN1 <- if (av) jaspNg::jasp_cell_int(max(ctx$n1Seq)) else NULL
+        rw$maximumN2 <- if (av) jaspNg::jasp_cell_int(max(ctx$n2Seq)) else NULL
       } else {
-        rw$maximumN <- if (av) as.integer(max(ctx$n1Seq)) else NA_integer_
+        rw$maximumN <- if (av) jaspNg::jasp_cell_int(max(ctx$n1Seq)) else NULL
       }
       rw
     }
@@ -561,19 +555,19 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
       if (isTRUE(core$is_search)) rw$evidenceThreshold <- .bf_threshold_label(s, u)
       rw$looks <- length(ctx$n1Seq)
       if (s$isIndependentSamples) {
-        rw$firstN1 <- if (av) as.integer(ctx$n1Seq[1L]) else NA_integer_
-        rw$firstN2 <- if (av) as.integer(ctx$n2Seq[1L]) else NA_integer_
-        rw$maximumN1 <- if (av) as.integer(max(ctx$n1Seq)) else NA_integer_
-        rw$maximumN2 <- if (av) as.integer(max(ctx$n2Seq)) else NA_integer_
-        rw$meanN1 <- if (av) unname(e1[["mean"]]) else NA_real_
-        rw$meanN2 <- if (av) unname(e2[["mean"]]) else NA_real_
-        rw$sdN1 <- if (av) unname(e1[["sd"]]) else NA_real_
-        rw$sdN2 <- if (av) unname(e2[["sd"]]) else NA_real_
+        rw$firstN1   <- if (av) jaspNg::jasp_cell_int(ctx$n1Seq[1L]) else NULL
+        rw$firstN2   <- if (av) jaspNg::jasp_cell_int(ctx$n2Seq[1L]) else NULL
+        rw$maximumN1 <- if (av) jaspNg::jasp_cell_int(max(ctx$n1Seq)) else NULL
+        rw$maximumN2 <- if (av) jaspNg::jasp_cell_int(max(ctx$n2Seq)) else NULL
+        rw$meanN1    <- if (av) jaspNg::jasp_cell_num(unname(e1[["mean"]])) else NULL
+        rw$meanN2    <- if (av) jaspNg::jasp_cell_num(unname(e2[["mean"]])) else NULL
+        rw$sdN1      <- if (av) jaspNg::jasp_cell_num(unname(e1[["sd"]])) else NULL
+        rw$sdN2      <- if (av) jaspNg::jasp_cell_num(unname(e2[["sd"]])) else NULL
       } else {
-        rw$firstN <- if (av) as.integer(ctx$n1Seq[1L]) else NA_integer_
-        rw$maximumN <- if (av) as.integer(max(ctx$n1Seq)) else NA_integer_
-        rw$meanN <- if (av) unname(e1[["mean"]]) else NA_real_
-        rw$sdN <- if (av) unname(e1[["sd"]]) else NA_real_
+        rw$firstN   <- if (av) jaspNg::jasp_cell_int(ctx$n1Seq[1L]) else NULL
+        rw$maximumN <- if (av) jaspNg::jasp_cell_int(max(ctx$n1Seq)) else NULL
+        rw$meanN    <- if (av) jaspNg::jasp_cell_num(unname(e1[["mean"]])) else NULL
+        rw$sdN      <- if (av) jaspNg::jasp_cell_num(unname(e1[["sd"]])) else NULL
       }
       rw
     }
@@ -666,21 +660,18 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
     h1_n1 <- pad_int(c_h1$n1Seq, n_looks); h1_n2 <- pad_int(c_h1$n2Seq, n_looks)
     h0_n1 <- pad_int(c_h0$n1Seq, n_looks); h0_n2 <- pad_int(c_h0$n2Seq, n_looks)
 
-    rows <- lapply(seq_len(n_looks), function(i) {
-      rw <- list(look = i)
-      if (sep_sched) {
-        if (s$isIndependentSamples) { rw$h1N1 <- h1_n1[i]; rw$h1N2 <- h1_n2[i] } else { rw$h1N <- h1_n1[i] }
-        rw$h1Alternative <- h1_a[i]; rw$h1Undecided <- h1_u[i]; rw$h1Null <- h1_0[i]
-        if (s$isIndependentSamples) { rw$h0N1 <- h0_n1[i]; rw$h0N2 <- h0_n2[i] } else { rw$h0N <- h0_n1[i] }
-        rw$h0Alternative <- h0_a[i]; rw$h0Undecided <- h0_u[i]; rw$h0Null <- h0_0[i]
-      } else {
-        if (s$isIndependentSamples) { rw$n1 <- h1_n1[i]; rw$n2 <- h1_n2[i] } else { rw$n <- h1_n1[i] }
-        rw$h1Alternative <- h1_a[i]; rw$h1Undecided <- h1_u[i]; rw$h1Null <- h1_0[i]
-        rw$h0Alternative <- h0_a[i]; rw$h0Undecided <- h0_u[i]; rw$h0Null <- h0_0[i]
-      }
-      rw
-    })
-    report$table("bfsd_cumulative_evidence", "Cumulative Evidence Probabilities by Look", columns = cols, rows = rows)
+    ce_df <- data.frame(look = seq_len(n_looks))
+    if (sep_sched) {
+      if (s$isIndependentSamples) { ce_df$h1N1 <- h1_n1; ce_df$h1N2 <- h1_n2 } else { ce_df$h1N <- h1_n1 }
+      ce_df$h1Alternative <- h1_a; ce_df$h1Undecided <- h1_u; ce_df$h1Null <- h1_0
+      if (s$isIndependentSamples) { ce_df$h0N1 <- h0_n1; ce_df$h0N2 <- h0_n2 } else { ce_df$h0N <- h0_n1 }
+      ce_df$h0Alternative <- h0_a; ce_df$h0Undecided <- h0_u; ce_df$h0Null <- h0_0
+    } else {
+      if (s$isIndependentSamples) { ce_df$n1 <- h1_n1; ce_df$n2 <- h1_n2 } else { ce_df$n <- h1_n1 }
+      ce_df$h1Alternative <- h1_a; ce_df$h1Undecided <- h1_u; ce_df$h1Null <- h1_0
+      ce_df$h0Alternative <- h0_a; ce_df$h0Undecided <- h0_u; ce_df$h0Null <- h0_0
+    }
+    report$table("bfsd_cumulative_evidence", "Cumulative Evidence Probabilities by Look", columns = cols, rows = ce_df)
   }
 
   # 6. Incremental Stopping Probabilities by Look
@@ -705,14 +696,11 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
     h1_n1 <- pad_int(c_h1$n1Seq, n_looks); h1_n2 <- pad_int(c_h1$n2Seq, n_looks)
     p_h1a <- pad_len(h1_da, n_looks); p_h10 <- pad_len(h1_d0, n_looks)
     p_h0a <- pad_len(h0_da, n_looks); p_h00 <- pad_len(h0_d0, n_looks)
-    rows <- lapply(seq_len(n_looks), function(i) {
-      rw <- list(look = i)
-      if (s$isIndependentSamples) { rw$n1 <- h1_n1[i]; rw$n2 <- h1_n2[i] } else { rw$n <- h1_n1[i] }
-      rw$h1AlternativeStop <- p_h1a[i]; rw$h1NullStop <- p_h10[i]; rw$h1AnyStop <- p_h1a[i] + p_h10[i]
-      rw$h0AlternativeStop <- p_h0a[i]; rw$h0NullStop <- p_h00[i]; rw$h0AnyStop <- p_h0a[i] + p_h00[i]
-      rw
-    })
-    report$table("bfsd_incremental_stopping", "Incremental Stopping Probabilities by Look", columns = cols, rows = rows)
+    is_df <- data.frame(look = seq_len(n_looks))
+    if (s$isIndependentSamples) { is_df$n1 <- h1_n1; is_df$n2 <- h1_n2 } else { is_df$n <- h1_n1 }
+    is_df$h1AlternativeStop <- p_h1a; is_df$h1NullStop <- p_h10; is_df$h1AnyStop <- p_h1a + p_h10
+    is_df$h0AlternativeStop <- p_h0a; is_df$h0NullStop <- p_h00; is_df$h0AnyStop <- p_h0a + p_h00
+    report$table("bfsd_incremental_stopping", "Incremental Stopping Probabilities by Look", columns = cols, rows = is_df)
   }
 
   # 7. Stopping Boundaries Table
@@ -736,7 +724,7 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
     report$table(
       "bfsd_stopping_boundaries", "Stopping Boundaries",
       columns   = b_cols,
-      rows      = .pwr_df_to_row_list(bdf),
+      rows      = bdf,
       footnotes = "Boundaries are shown on the test-statistic scale. Empty cells mean no finite statistic reaches that evidence threshold at that look."
     )
   }
@@ -761,33 +749,13 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
         stringsAsFactors = FALSE
       )
     }
-    full_df <- rbind(mk_plot_df("h1", c_h1), mk_plot_df("h0", c_h0))
-    base_title <- "Cumulative Evidence Probabilities by Look"
-
-    if (isTRUE(opts$combine_h1_h0_figures)) {
-      tlines <- if (isTRUE(core$is_search)) c(.bf_target_power(s, "h1"), .bf_target_power(s, "h0")) else numeric(0)
-      spec <- .bfd_plot_evidence_curve(
-        full_df, x_field = "n", x_label = x_lbl, y_label = "Cumulative probability",
-        log_x = FALSE, target_lines = tlines, show_points = TRUE,
-        legend_pos = opts$legend_position, palette = opts$color_palette,
-        width = dims$width, height = dims$height
-      )
-      report$plot("bfsd_cumulative_plot", base_title, spec, width = dims$width, height = dims$height)
-    } else {
-      for (u in c("h1", "h0")) {
-        sub_df <- full_df[full_df$under == .bf_under_label(u), , drop = FALSE]
-        tlines <- if (isTRUE(core$is_search)) .bf_target_power(s, u) else numeric(0)
-        spec <- .bfd_plot_evidence_curve(
-          sub_df, x_field = "n", x_label = x_lbl, y_label = "Cumulative probability",
-          log_x = FALSE, target_lines = tlines, show_points = TRUE,
-          legend_pos = opts$legend_position, palette = opts$color_palette,
-          width = dims$width, height = dims$height
-        )
-        report$plot(paste0("bfsd_cumulative_plot_", u),
-                    sprintf("%s: %s", base_title, .bf_design_prior_under_label(u)),
-                    spec, width = dims$width, height = dims$height)
-      }
-    }
+    .bf_emit_evidence_plot(
+      report, rbind(mk_plot_df("h1", c_h1), mk_plot_df("h0", c_h0)),
+      "bfsd_cumulative_plot", "Cumulative Evidence Probabilities by Look",
+      x_field = "n", x_label = x_lbl, y_label = "Cumulative probability",
+      log_x = FALSE, show_points = TRUE,
+      s = s, opts = opts, show_targets = isTRUE(core$is_search)
+    )
   }
 
   # 10. Stopping Boundaries Plot

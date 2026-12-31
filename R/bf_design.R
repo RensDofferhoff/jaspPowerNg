@@ -148,7 +148,7 @@
 # ── Cached Compute Steps ──────────────────────────────────────────────────────
 
 bfd_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     targets <- c("h1", "h0")
     res_list <- lapply(targets, function(tgt) {
       out <- try({
@@ -205,7 +205,7 @@ bfd_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s) {
 }
 
 bfd_sample_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s, core, curve_points, log_axis) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     min_n <- if (identical(s$calculationTarget, "sampleSize")) .bfd_min_search_n(s) else .bfd_smallest_n(s)
     cand <- c(core$h1$n1, core$h0$n1)
     max_n <- if (identical(s$calculationTarget, "sampleSize")) {
@@ -244,7 +244,7 @@ bfd_sample_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
 }
 
 bfd_effect_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s, n1_h1, n1_h0, curve_points) {
-  .pwr_with_null_device({
+  jaspNg::jasp_with_sandbox_guards({
     pts <- max(10L, min(200L, as.integer(curve_points)))
     if (s$isBinomial) {
       grid_x <- seq(0.01, 0.99, length.out = pts)
@@ -439,12 +439,12 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
       rw <- list(under = .bf_under_label(u), evidenceThreshold = .bf_threshold_label(s, u))
       if (is_ss) rw$targetProbability <- .bf_target_power(s, u)
       if (s$isIndependentSamples) {
-        rw$n1 <- if (is.finite(nv)) as.integer(nv) else NA_integer_
-        rw$n2 <- if (is.finite(nv)) .bf_n2(s, nv) else NA_integer_
+        rw$n1 <- jaspNg::jasp_cell_int(nv)
+        rw$n2 <- if (is.finite(nv)) jaspNg::jasp_cell_int(.bf_n2(s, nv)) else NULL
       } else {
-        rw$n <- if (is.finite(nv)) as.integer(nv) else NA_integer_
+        rw$n <- jaspNg::jasp_cell_int(nv)
       }
-      rw$probability <- ach_p
+      rw$probability <- jaspNg::jasp_cell_num(ach_p)
       rw
     }
 
@@ -513,37 +513,20 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
   .bf_emit_prior_plots(report, s, opts, id_prefix = "bfd")
 
   # 5. Evidence Probabilities by Effect Size / Proportion Plot
-  dims <- .pwr_plot_dims(opts$plot_width, opts$plot_height, 520L, 350L)
+  show_tgt <- identical(s$calculationTarget, "sampleSize")
   if (isTRUE(opts$evidence_probabilities_by_effect_size)) {
     ec <- tryCatch(bfd_effect_size_curve_step(s, n1_h1, n1_h0, opts$curve_points), error = function(e) e)
     base_title <- if (s$isBinomial) "Evidence Probabilities by Proportion" else "Evidence Probabilities by Effect Size"
     if (inherits(ec, "error") || is.null(ec$data) || nrow(ec$data) == 0L) {
       report$callout("bfd_effect_curve_error", "Unable to compute evidence probability curve by effect size.",
                      level = "warning", title = base_title)
-    } else if (isTRUE(opts$combine_h1_h0_figures)) {
-      tlines <- if (s$calculationTarget == "sampleSize") c(.bf_target_power(s, "h1"), .bf_target_power(s, "h0")) else numeric(0)
-      spec <- .bfd_plot_evidence_curve(
-        ec$data, x_field = ec$xField, x_label = ec$xLabel, y_label = "Probability",
-        log_x = FALSE, target_lines = tlines, show_points = FALSE, x_domain = ec$xDomain,
-        legend_pos = opts$legend_position, palette = opts$color_palette,
-        width = dims$width, height = dims$height
-      )
-      report$plot("bfd_evidence_by_effect", base_title, spec, width = dims$width, height = dims$height)
     } else {
-      for (u in c("h1", "h0")) {
-        sub_df <- ec$data[ec$data$under == .bf_under_label(u), , drop = FALSE]
-        if (nrow(sub_df) == 0L) next
-        tlines <- if (s$calculationTarget == "sampleSize") .bf_target_power(s, u) else numeric(0)
-        spec <- .bfd_plot_evidence_curve(
-          sub_df, x_field = ec$xField, x_label = ec$xLabel, y_label = "Probability",
-          log_x = FALSE, target_lines = tlines, show_points = FALSE, x_domain = ec$xDomain,
-          legend_pos = opts$legend_position, palette = opts$color_palette,
-          width = dims$width, height = dims$height
-        )
-        report$plot(paste0("bfd_evidence_by_effect_", u),
-                    sprintf("%s: %s", base_title, .bf_design_prior_under_label(u)),
-                    spec, width = dims$width, height = dims$height)
-      }
+      .bf_emit_evidence_plot(
+        report, ec$data, "bfd_evidence_by_effect", base_title,
+        x_field = ec$xField, x_label = ec$xLabel, y_label = "Probability",
+        log_x = FALSE, show_points = FALSE, x_domain = ec$xDomain,
+        s = s, opts = opts, show_targets = show_tgt
+      )
     }
   }
 
@@ -554,30 +537,13 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
     if (inherits(sc, "error") || is.null(sc$data) || nrow(sc$data) == 0L) {
       report$callout("bfd_n_curve_error", "Unable to compute evidence probability curve by sample size.",
                      level = "warning", title = base_title)
-    } else if (isTRUE(opts$combine_h1_h0_figures)) {
-      tlines <- if (s$calculationTarget == "sampleSize") c(.bf_target_power(s, "h1"), .bf_target_power(s, "h0")) else numeric(0)
-      spec <- .bfd_plot_evidence_curve(
-        sc$data, x_field = "n", x_label = sc$xLabel, y_label = "Probability",
-        log_x = isTRUE(opts$log_sample_size_axis), target_lines = tlines, show_points = FALSE,
-        legend_pos = opts$legend_position, palette = opts$color_palette,
-        width = dims$width, height = dims$height
-      )
-      report$plot("bfd_evidence_by_n", base_title, spec, width = dims$width, height = dims$height)
     } else {
-      for (u in c("h1", "h0")) {
-        sub_df <- sc$data[sc$data$under == .bf_under_label(u), , drop = FALSE]
-        if (nrow(sub_df) == 0L) next
-        tlines <- if (s$calculationTarget == "sampleSize") .bf_target_power(s, u) else numeric(0)
-        spec <- .bfd_plot_evidence_curve(
-          sub_df, x_field = "n", x_label = sc$xLabel, y_label = "Probability",
-          log_x = isTRUE(opts$log_sample_size_axis), target_lines = tlines, show_points = FALSE,
-          legend_pos = opts$legend_position, palette = opts$color_palette,
-          width = dims$width, height = dims$height
-        )
-        report$plot(paste0("bfd_evidence_by_n_", u),
-                    sprintf("%s: %s", base_title, .bf_design_prior_under_label(u)),
-                    spec, width = dims$width, height = dims$height)
-      }
+      .bf_emit_evidence_plot(
+        report, sc$data, "bfd_evidence_by_n", base_title,
+        x_field = "n", x_label = sc$xLabel, y_label = "Probability",
+        log_x = isTRUE(opts$log_sample_size_axis), show_points = FALSE,
+        s = s, opts = opts, show_targets = show_tgt
+      )
     }
   }
 
@@ -587,8 +553,8 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
   # 8. Report Text
   if (isTRUE(opts$generate_report)) {
     latex <- isTRUE(opts$generate_report_latex_formatted_output)
-    bf10_s <- if (latex) "$\\mathrm{BF}_{10}$" else "BF\u2081\u2080"
-    bf01_s <- if (latex) "$\\mathrm{BF}_{01}$" else "BF\u2080\u2081"
+    bf10_s <- if (latex) "$\\mathrm{BF}_{10}$" else jaspBayesNg::jb_bf_header("BF10")
+    bf01_s <- if (latex) "$\\mathrm{BF}_{01}$" else jaspBayesNg::jb_bf_header("BF01")
     h1_s <- if (latex) "$H_1$" else "H\u2081"
     h0_s <- if (latex) "$H_0$" else "H\u2080"
     txt <- sprintf(
