@@ -734,17 +734,15 @@ BayesFactorSequentialDesign <- jaspNg::jasp_analysis(
 
   # 9. Cumulative Evidence Probabilities Plot
   dims <- .pwr_plot_dims(opts$plot_width, opts$plot_height, 520L, 350L)
-  x_lbl <- if (s$isIndependentSamples) "Sample size (group 1)" else "Sample size"
+  x_lbl <- if (s$isIndependentSamples) "Sample size per group (N\u2081)" else "Sample size (N)"
 
   if (isTRUE(opts$cumulative_evidence_probabilities_plot)) {
     mk_plot_df <- function(u, ctx) {
       des <- if (u == "h0") ctx$null else ctx$design
-      h1_o <- if (u == "h1") "Conclusive" else "Misleading"
-      h0_o <- if (u == "h0") "Conclusive" else "Misleading"
       data.frame(
         n           = rep(ctx$n1Seq, 3L),
         probability = c(des$cumpH1, des$cumpInc, des$cumpH0),
-        outcome     = rep(c(h1_o, "Inconclusive", h0_o), each = length(ctx$n1Seq)),
+        outcome     = rep(c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080"), each = length(ctx$n1Seq)),
         under       = .bf_under_label(u),
         stringsAsFactors = FALSE
       )

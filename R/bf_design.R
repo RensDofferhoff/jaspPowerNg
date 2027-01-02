@@ -206,39 +206,47 @@ bfd_core_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s) {
 
 bfd_sample_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s, core, curve_points, log_axis) {
   jaspNg::jasp_with_sandbox_guards({
-    min_n <- if (identical(s$calculationTarget, "sampleSize")) .bfd_min_search_n(s) else .bfd_smallest_n(s)
+    smallest_n <- .bfd_smallest_n(s)
     cand <- c(core$h1$n1, core$h0$n1)
-    max_n <- if (identical(s$calculationTarget, "sampleSize")) {
-      min(s$maximumSampleSize, max(c(cand * 2, min_n + 20, 50), na.rm = TRUE))
+    if (identical(s$calculationTarget, "sampleSize")) {
+      min_n <- .bfd_min_search_n(s)
+      max_n <- as.integer(min(s$maximumSampleSize, max(c(cand * 2, min_n + 20, 50), na.rm = TRUE)))
     } else {
-      max(s$sampleSize * 2, min_n + 20, 50)
+      n_ref <- max(c(as.integer(s$sampleSize), 20L), na.rm = TRUE)
+      min_n <- as.integer(max(smallest_n, min(10L, as.integer(n_ref %/% 5L), as.integer(s$sampleSize))))
+      max_n <- as.integer(max(n_ref * 2L, min_n + 20L, 50L))
     }
-    pts <- max(10L, min(200L, as.integer(curve_points)))
+    pts <- max(8L, min(200L, as.integer(curve_points)))
     n_vals <- if (isTRUE(log_axis)) {
-      unique(as.integer(ceiling(exp(seq(log(min_n), log(max_n), length.out = pts)))))
+      unique(as.integer(round(exp(seq(log(min_n), log(max_n), length.out = pts)))))
     } else {
-      unique(as.integer(ceiling(seq(min_n, max_n, length.out = pts))))
+      unique(as.integer(round(seq(min_n, max_n, length.out = pts))))
     }
-    n_vals <- n_vals[n_vals >= min_n]
+    n_vals <- sort(unique(c(as.integer(min_n), n_vals[n_vals >= min_n & n_vals <= max_n], as.integer(max_n))))
 
     rows <- list()
     for (u in c("h1", "h0")) {
       jaspNg::jasp_check_cancelled()
-      p_conc <- .bfd_eval_prob(s, n_vals, target = u, under = u)
-      other <- if (u == "h1") "h0" else "h1"
-      p_misl <- .bfd_eval_prob(s, n_vals, target = other, under = u)
+      p_h1 <- .pwr_clamp_prob(.bfd_eval_prob(s, n_vals, target = "h1", under = u))
+      p_h0 <- .pwr_clamp_prob(.bfd_eval_prob(s, n_vals, target = "h0", under = u))
+      p_indec <- .pwr_clamp_prob(1.0 - p_h1 - p_h0)
       rows[[length(rows) + 1L]] <- data.frame(
-        n = n_vals, probability = .pwr_clamp_prob(p_conc),
-        under = .bf_under_label(u), outcome = "Conclusive", stringsAsFactors = FALSE
+        n = n_vals, probability = p_h1,
+        under = .bf_under_label(u), outcome = "Evidence for H\u2081", stringsAsFactors = FALSE
       )
       rows[[length(rows) + 1L]] <- data.frame(
-        n = n_vals, probability = .pwr_clamp_prob(p_misl),
-        under = .bf_under_label(u), outcome = "Misleading", stringsAsFactors = FALSE
+        n = n_vals, probability = p_indec,
+        under = .bf_under_label(u), outcome = "Inconclusive", stringsAsFactors = FALSE
+      )
+      rows[[length(rows) + 1L]] <- data.frame(
+        n = n_vals, probability = p_h0,
+        under = .bf_under_label(u), outcome = "Evidence for H\u2080", stringsAsFactors = FALSE
       )
     }
     list(
-      data   = do.call(rbind, rows),
-      xLabel = if (s$isIndependentSamples) "Sample size (group 1)" else "Sample size"
+      data    = do.call(rbind, rows),
+      xLabel  = if (s$isIndependentSamples) "Sample size per group (N\u2081)" else "Sample size (N)",
+      xDomain = c(as.numeric(min_n), as.numeric(max_n))
     )
   })
 }
@@ -560,6 +568,7 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
         report, sc$data, "bfd_evidence_by_n", base_title,
         x_field = "n", x_label = sc$xLabel, y_label = "Probability",
         log_x = isTRUE(opts$log_sample_size_axis), show_points = FALSE,
+        x_domain = sc$xDomain,
         s = s, opts = opts, show_targets = show_tgt
       )
     }

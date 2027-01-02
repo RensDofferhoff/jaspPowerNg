@@ -478,8 +478,21 @@
 
   if (is.null(x_domain)) {
     xv <- as.numeric(df[[x_field]])
-    x_domain <- c(min(xv), max(max(xv), min(xv) + 1))
+    x_min <- min(xv)
+    x_max <- max(xv)
+    if (isTRUE(show_points) && !isTRUE(log_x)) {
+      span <- x_max - x_min
+      if (span <= 0) {
+        x_domain <- c(x_min - 1.0, x_max + 1.0)
+      } else {
+        x_pad <- max(span * 0.035, 0.5)
+        x_domain <- c(x_min - x_pad, x_max + x_pad)
+      }
+    } else {
+      x_domain <- c(x_min, max(x_max, x_min + 1))
+    }
   }
+  y_domain <- if (isTRUE(show_points)) c(-0.03, 1.03) else c(0.0, 1.0)
   all_out <- unique(as.character(df$outcome))
   three_way <- c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080")
   if (all(all_out %in% three_way)) {
@@ -512,7 +525,7 @@
     x_label       = x_label,
     y_label       = y_label,
     x_scale       = jaspGraphsNg::vl_scale(type = if (isTRUE(log_x)) "log" else "linear", domain = as.numeric(x_domain), nice = FALSE),
-    y_scale       = jaspGraphsNg::vl_scale(domain = c(0.0, 1.0), nice = FALSE),
+    y_scale       = jaspGraphsNg::vl_scale(domain = y_domain, nice = FALSE),
     y_axis        = jaspGraphsNg::vl_axis(format = "%"),
     x_fmt         = if (identical(x_field, "n")) ".0f" else ".3f",
     y_fmt         = ".3f",

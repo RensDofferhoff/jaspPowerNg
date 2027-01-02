@@ -756,6 +756,78 @@ testthat::test_that("Regression: Two-sided variance-ratio Power Curve by Effect 
   testthat::expect_equal(as.numeric(line_lt$encoding$x$scale$domain)[2L], 1.0, tolerance = 1e-12)
 })
 
+testthat::test_that("Regression: BFD sample-size curve emits all 3 outcomes on N=10..120 and BFSD cumulative plot aligns Outcome taxonomy with padded domains", {
+  # 1. power__bfd_one_z_evidence_prob_curves__02
+  r_bfd <- jaspNg::jasp_test_run(jaspPowerNg::BayesFactorDesign, data = list(), options = list(
+    statisticalTest = "oneSampleZTest", calculationTarget = "evidenceProbability", sampleSize = 60L,
+    conclusiveEvidenceThresholdH1 = 10, conclusiveEvidenceThresholdH0 = 10,
+    zTestScale = "standardized", nullPriorDistribution = "point", nullValue = 0,
+    analysisPriorDistribution = "normal", analysisPriorDirection = "twoSided",
+    analysisPriorMean = 0, analysisPriorScale = 0.707,
+    designNullPriorDistribution = "point", designNullPriorMean = 0,
+    designPriorDistribution = "point", designPriorMean = 0.5,
+    evidenceProbabilitiesByEffectSize = FALSE, evidenceProbabilitiesBySampleSize = TRUE,
+    logSampleSizeAxis = TRUE, combineH1H0Figures = TRUE,
+    designPriorDistributionFigure = FALSE, analysisPriorDistributionFigure = FALSE,
+    curvePoints = 25L
+  ))
+  .collect_plots(r_bfd, "BayesFactorDesign")
+  n_spec <- r_bfd$node("bfd_evidence_by_n")$spec
+  n_line <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(n_spec$layer))[[1L]]
+  testthat::expect_identical(
+    as.character(n_line$encoding$color$scale$domain),
+    c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080")
+  )
+  testthat::expect_identical(n_line$encoding$color$title, "Outcome")
+  testthat::expect_identical(n_line$encoding$x$title, "Sample size (N)")
+  testthat::expect_equal(as.numeric(n_line$encoding$x$scale$domain), c(10, 120), tolerance = 1e-12)
+  testthat::expect_identical(n_line$encoding$x$scale$type, "log")
+
+  df_n <- as.data.frame(n_line$data$values, stringsAsFactors = FALSE)
+  testthat::expect_equal(min(as.numeric(df_n$n)), 10)
+  testthat::expect_equal(max(as.numeric(df_n$n)), 120)
+  for (u_lbl in c("Under H\u2081", "Under H\u2080")) {
+    sub_u <- df_n[df_n$under == u_lbl, , drop = FALSE]
+    testthat::expect_setequal(unique(sub_u$outcome), c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080"))
+    sums_u <- tapply(as.numeric(sub_u$probability), as.integer(sub_u$n), sum)
+    testthat::expect_true(all(abs(sums_u - 1.0) < 1e-12))
+  }
+  h0_inc <- df_n[df_n$under == "Under H\u2080" & df_n$outcome == "Inconclusive", , drop = FALSE]
+  testthat::expect_true(nrow(h0_inc) >= 15L && all(as.numeric(h0_inc$probability) > 0.99))
+
+  # 2. power__bfsd_one_t_evidence_prob_custom_twosided__02
+  r_bfsd <- jaspNg::jasp_test_run(jaspPowerNg::BayesFactorSequentialDesign, data = list(), options = list(
+    statisticalTest = "oneSampleTTest", calculationTarget = "evidenceProbability",
+    conclusiveEvidenceThresholdH1 = 10, conclusiveEvidenceThresholdH0 = 3,
+    lookScheduleType = "custom", sampleSizeSchedule = "20, 40, 60",
+    nullPriorDistribution = "point", nullValue = 0,
+    analysisPriorDistribution = "cauchy", analysisPriorDirection = "twoSided",
+    tPriorLocation = 0, tPriorScale = 0.707,
+    designNullPriorDistribution = "point", designNullPriorMean = 0,
+    designPriorDistribution = "point", designPriorMean = 0.5,
+    cumulativeEvidenceProbabilitiesPlot = TRUE, combineH1H0Figures = TRUE,
+    designPriorDistributionFigure = FALSE, analysisPriorDistributionFigure = FALSE
+  ))
+  .collect_plots(r_bfsd, "BayesFactorSequentialDesign")
+  c_spec <- r_bfsd$node("bfsd_cumulative_plot")$spec
+  c_line <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(c_spec$layer))[[1L]]
+  c_pt   <- Filter(function(ly) identical(ly$mark$type, "point"), unclass(c_spec$layer))[[1L]]
+  testthat::expect_identical(
+    as.character(c_line$encoding$color$scale$domain),
+    c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080")
+  )
+  testthat::expect_identical(c_line$encoding$color$title, "Outcome")
+  testthat::expect_identical(c_line$encoding$x$title, "Sample size (N)")
+  x_dom <- as.numeric(c_line$encoding$x$scale$domain)
+  y_dom <- as.numeric(c_line$encoding$y$scale$domain)
+  testthat::expect_lt(x_dom[1L], 20.0)
+  testthat::expect_gt(x_dom[2L], 60.0)
+  testthat::expect_lt(y_dom[1L], 0.0)
+  testthat::expect_gt(y_dom[2L], 1.0)
+  testthat::expect_equal(as.numeric(c_pt$encoding$x$scale$domain), x_dom, tolerance = 1e-12)
+  testthat::expect_equal(as.numeric(c_pt$encoding$y$scale$domain), y_dom, tolerance = 1e-12)
+})
+
 testthat::test_that("Layer 3: Strict Node vega-lite@6.5.0 + vega.parse() compile check on ALL emitted plots", {
   items <- .vl6_collected_specs$items
   testthat::expect_gte(length(items), 15L)
