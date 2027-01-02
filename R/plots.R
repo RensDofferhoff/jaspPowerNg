@@ -79,6 +79,7 @@
                                    x_axis = NULL, y_axis = NULL,
                                    x_fmt = ".3f", y_fmt = ".3f",
                                    hlines = numeric(0),
+                                   vlines = numeric(0),
                                    show_points = TRUE, pt_size = 60,
                                    legend_pos = "right", palette = "colorblind",
                                    width = 520L, height = 350L) {
@@ -117,6 +118,13 @@
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = hlines)) |>
       jaspGraphsNg::vl_mark_rule(strokeDash = c(3, 3), strokeWidth = 1.1, opacity = 0.65, clip = TRUE) |>
       jaspGraphsNg::vl_encode(y = .pwr_vl_q("y", y_label, y_scale, axis = y_axis))
+  }
+
+  vlines <- unique(as.numeric(vlines[is.finite(vlines)]))
+  if (length(vlines) > 0L) {
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(x = vlines)) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.3, opacity = 0.7, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(x = .pwr_vl_q("x", x_label, x_scale, axis = x_axis))
   }
 
   line_args <- list(x = x_enc, y = y_enc, color = col_enc, tooltip = tt)
@@ -461,6 +469,7 @@
 
 .bfd_plot_evidence_curve <- function(df, x_field, x_label, y_label = "Probability",
                                      log_x = FALSE, target_lines = numeric(0),
+                                     vlines = numeric(0), color_title = NULL,
                                      show_points = FALSE, x_domain = NULL,
                                      legend_pos = "right", palette = "colorblind",
                                      width = 520L, height = 350L) {
@@ -472,8 +481,20 @@
     x_domain <- c(min(xv), max(max(xv), min(xv) + 1))
   }
   all_out <- unique(as.character(df$outcome))
-  out_dom <- c(intersect(c("Conclusive", "Inconclusive", "Misleading"), all_out),
-               setdiff(all_out, c("Conclusive", "Inconclusive", "Misleading")))
+  three_way <- c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080")
+  if (all(all_out %in% three_way)) {
+    out_dom <- three_way
+    col_title <- color_title %||% "Outcome"
+  } else {
+    out_dom <- c(intersect(c("Conclusive", "Inconclusive", "Misleading"), all_out),
+                 setdiff(all_out, c("Conclusive", "Inconclusive", "Misleading")))
+    col_title <- color_title %||% "Evidence"
+  }
+
+  vlines <- as.numeric(vlines[is.finite(vlines)])
+  if (length(vlines) > 0L) {
+    vlines <- vlines[vlines >= x_domain[1L] & vlines <= x_domain[2L]]
+  }
 
   show_under <- ("under" %in% names(df)) && length(unique(as.character(df$under))) > 1L
   dom_u <- NULL; dash_pats <- NULL
@@ -496,13 +517,14 @@
     x_fmt         = if (identical(x_field, "n")) ".0f" else ".3f",
     y_fmt         = ".3f",
     color_field   = "outcome",
-    color_title   = "Evidence",
+    color_title   = col_title,
     color_dom     = out_dom,
     dash_field    = if (show_under) "under" else NULL,
     dash_title    = if (show_under) "Design Prior" else NULL,
     dash_dom      = dom_u,
     dash_patterns = dash_pats,
     hlines        = target_lines,
+    vlines        = vlines,
     show_points   = show_points,
     pt_size       = if (show_under) 55 else 60,
     legend_pos    = legend_pos,

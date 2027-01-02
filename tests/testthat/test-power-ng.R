@@ -642,6 +642,120 @@ testthat::test_that("Layer 3: D11 `_end` encoded datasets, QML envelopes, zero l
   testthat::expect_false(file.exists(file.path(.pkg_root(), "Rplots.pdf")))
 })
 
+testthat::test_that("Regression: BFD effect-size/proportion curves emit 3 mutually exclusive outcomes without H0/H1 overlap", {
+  # 1. Fixed z-test with combineH1H0Figures = TRUE (matches power__bfd_one_z_evidence_prob_curves__01)
+  r_z <- jaspNg::jasp_test_run(jaspPowerNg::BayesFactorDesign, data = list(), options = list(
+    statisticalTest = "oneSampleZTest", calculationTarget = "evidenceProbability", sampleSize = 60L,
+    conclusiveEvidenceThresholdH1 = 10, conclusiveEvidenceThresholdH0 = 10,
+    zTestScale = "standardized", nullPriorDistribution = "point", nullValue = 0,
+    analysisPriorDistribution = "normal", analysisPriorDirection = "twoSided",
+    analysisPriorMean = 0, analysisPriorScale = 0.707,
+    designNullPriorDistribution = "point", designNullPriorMean = 0,
+    designPriorDistribution = "point", designPriorMean = 0.5,
+    evidenceProbabilitiesByEffectSize = TRUE, evidenceProbabilitiesBySampleSize = FALSE,
+    combineH1H0Figures = TRUE,
+    designPriorDistributionFigure = FALSE, analysisPriorDistributionFigure = FALSE,
+    curvePoints = 25L
+  ))
+  .collect_plots(r_z, "BayesFactorDesign")
+  testthat::expect_true("bfd_evidence_by_effect" %in% r_z$node_ids)
+  testthat::expect_false("bfd_evidence_by_effect_h1" %in% r_z$node_ids)
+  testthat::expect_false("bfd_evidence_by_effect_h0" %in% r_z$node_ids)
+
+  spec <- r_z$node("bfd_evidence_by_effect")$spec
+  layers <- unclass(spec$layer)
+  line_lyr <- Filter(function(ly) identical(ly$mark$type, "line"), layers)[[1L]]
+  rule_lyr <- Filter(function(ly) identical(ly$mark$type, "rule"), layers)[[1L]]
+  testthat::expect_null(line_lyr$encoding$strokeDash)
+  testthat::expect_identical(
+    as.character(line_lyr$encoding$color$scale$domain),
+    c("Evidence for H\u2081", "Inconclusive", "Evidence for H\u2080")
+  )
+  testthat::expect_identical(line_lyr$encoding$x$title, "True parameter (\u03B8)")
+  testthat::expect_equal(as.numeric(rule_lyr$data$values$x[1L]), 0.5, tolerance = 1e-12)
+
+  # Probabilities at every x must sum cleanly to 1.0 and match bfpwr::pbf01(dpsd = 0)
+  df_vals <- as.data.frame(line_lyr$data$values, stringsAsFactors = FALSE)
+  sums_by_x <- tapply(as.numeric(df_vals$probability), round(as.numeric(df_vals$effect), 10), sum)
+  testthat::expect_true(all(abs(sums_by_x - 1.0) < 1e-12))
+  h1_rows <- df_vals[df_vals$outcome == "Evidence for H\u2081", , drop = FALSE]
+  ref_h1 <- bfpwr::pbf01(
+    k = 0.1, n = 60, usd = 1, null = 0, pm = 0, psd = 0.707,
+    dpm = as.numeric(h1_rows$effect), dpsd = 0, lower.tail = TRUE, alternative = "two.sided"
+  )
+  testthat::expect_equal(as.numeric(h1_rows$probability), ref_h1, tolerance = 1e-12)
+
+  # 2. Binomial proportion with combineH1H0Figures = FALSE also emits single 3-outcome plot
+  r_p <- jaspNg::jasp_test_run(jaspPowerNg::BayesFactorDesign, data = list(), options = list(
+    statisticalTest = "oneSampleProportion", calculationTarget = "evidenceProbability", sampleSize = 100L,
+    conclusiveEvidenceThresholdH1 = 10, conclusiveEvidenceThresholdH0 = 10,
+    nullPriorDistribution = "point", nullProportion = 0.5,
+    analysisPriorDistribution = "beta", analysisPriorSuccesses = 1, analysisPriorFailures = 1,
+    binomialDesignNullPriorDistribution = "point", designNullProportion = 0.5,
+    binomialDesignPriorDistribution = "point", designProportion = 0.65,
+    evidenceProbabilitiesByEffectSize = TRUE, evidenceProbabilitiesBySampleSize = FALSE,
+    combineH1H0Figures = FALSE,
+    designPriorDistributionFigure = FALSE, analysisPriorDistributionFigure = FALSE,
+    curvePoints = 25L
+  ))
+  .collect_plots(r_p, "BayesFactorDesign")
+  testthat::expect_true("bfd_evidence_by_effect" %in% r_p$node_ids)
+  testthat::expect_false("bfd_evidence_by_effect_h0" %in% r_p$node_ids)
+  p_line <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(r_p$node("bfd_evidence_by_effect")$spec$layer))[[1L]]
+  p_df <- as.data.frame(p_line$data$values, stringsAsFactors = FALSE)
+  p_sums <- tapply(as.numeric(p_df$probability), round(as.numeric(p_df$proportion), 10), sum)
+  testthat::expect_true(all(abs(p_sums - 1.0) < 1e-12))
+})
+
+testthat::test_that("Regression: Two-sided variance-ratio Power Curve by Effect Size shows full U-curve (rho < 1 and rho > 1)", {
+  # One-sample variance ratio two-sided (matches power__power_var1_effect_size__01)
+  r_v1 <- jaspNg::jasp_test_run(jaspPowerNg::Power, data = NULL, options = list(
+    test = "oneSampleVarianceRatio", calculation = "effectSize", effectDirection = "greater",
+    power = 0.85, alpha = 0.05, sampleSize = 35L, alternative = "twoSided",
+    powerContour = FALSE, powerByEffectSize = TRUE, powerBySampleSize = FALSE, powerDemonstration = FALSE
+  ))
+  .collect_plots(r_v1, "Power")
+  line_v1 <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(r_v1$node("power_curve_es")$spec$layer))[[1L]]
+  x_dom <- as.numeric(line_v1$encoding$x$scale$domain)
+  xs <- as.numeric(line_v1$data$values$x)
+  ys <- as.numeric(line_v1$data$values$y)
+  testthat::expect_lt(x_dom[1L], 0.5)
+  testthat::expect_gt(x_dom[2L], 2.5)
+  testthat::expect_true(any(xs < 0.5))
+  testthat::expect_true(any(xs > 2.5))
+  testthat::expect_gt(max(ys[xs < 1.0]), 0.99)
+  testthat::expect_gt(max(ys[xs > 1.0]), 0.99)
+  testthat::expect_equal(ys[which.min(abs(xs - 1.0))], 0.05, tolerance = 1e-4)
+
+  # Two-sample variance ratio two-sided also shows both branches
+  r_v2 <- jaspNg::jasp_test_run(jaspPowerNg::Power, data = NULL, options = list(
+    test = "twoSamplesVarianceRatio", calculation = "power", varianceRatio = 2.0,
+    sampleSize = 35L, sampleSizeRatio = 1, alpha = 0.05, alternative = "twoSided",
+    powerContour = FALSE, powerByEffectSize = TRUE
+  ))
+  .collect_plots(r_v2, "Power")
+  line_v2 <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(r_v2$node("power_curve_es")$spec$layer))[[1L]]
+  testthat::expect_lt(as.numeric(line_v2$encoding$x$scale$domain)[1L], 0.5)
+  testthat::expect_gt(as.numeric(line_v2$encoding$x$scale$domain)[2L], 2.5)
+
+  # One-sided "greater" still starts at rho = 1.0; one-sided "less" still ends at rho = 1.0
+  r_gt <- jaspNg::jasp_test_run(jaspPowerNg::Power, data = NULL, options = list(
+    test = "oneSampleVarianceRatio", calculation = "power", varianceRatio = 2.0,
+    sampleSize = 35L, alpha = 0.05, alternative = "greater",
+    powerContour = FALSE, powerByEffectSize = TRUE
+  ))
+  line_gt <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(r_gt$node("power_curve_es")$spec$layer))[[1L]]
+  testthat::expect_equal(as.numeric(line_gt$encoding$x$scale$domain)[1L], 1.0, tolerance = 1e-12)
+
+  r_lt <- jaspNg::jasp_test_run(jaspPowerNg::Power, data = NULL, options = list(
+    test = "oneSampleVarianceRatio", calculation = "power", varianceRatio = 0.5,
+    sampleSize = 35L, alpha = 0.05, alternative = "less",
+    powerContour = FALSE, powerByEffectSize = TRUE
+  ))
+  line_lt <- Filter(function(ly) identical(ly$mark$type, "line"), unclass(r_lt$node("power_curve_es")$spec$layer))[[1L]]
+  testthat::expect_equal(as.numeric(line_lt$encoding$x$scale$domain)[2L], 1.0, tolerance = 1e-12)
+})
+
 testthat::test_that("Layer 3: Strict Node vega-lite@6.5.0 + vega.parse() compile check on ALL emitted plots", {
   items <- .vl6_collected_specs$items
   testthat::expect_gte(length(items), 15L)

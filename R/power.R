@@ -600,20 +600,33 @@ pwr_curve_es_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(core) {
     pw <- core$actual_power
 
     if (core$is_var) {
-      if (d < 1) {
-        dir_use <- "less"
-        d_lo <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, max(0.995, pw), alt, dir_use),
-                         error = function(e) d * 0.5)
-        d_min <- max(0.02, min(d_lo, d * 0.7))
+      p_tgt <- max(0.999, min(0.99999, pw))
+      if (alt == "two.sided") {
+        rho_lo <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, p_tgt, alt, "less"),
+                           error = function(e) NA_real_)
+        rho_hi <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, p_tgt, alt, "greater"),
+                           error = function(e) NA_real_)
+        d_min <- if (is.finite(rho_lo)) max(1e-4, min(rho_lo, d)) else max(0.02, min(d, 0.2))
+        d_max <- if (is.finite(rho_hi)) max(rho_hi, d) else max(d * 1.25, 2.0)
+        xx <- sort(unique(c(
+          seq(d_min, 1.0, length.out = 96L),
+          seq(1.0, d_max, length.out = 96L),
+          d
+        )))
+        xx <- xx[xx >= d_min & xx <= d_max]
+      } else if (alt == "less") {
+        rho_lo <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, p_tgt, alt, "less"),
+                           error = function(e) NA_real_)
+        d_min <- if (is.finite(rho_lo)) max(1e-4, min(rho_lo, d)) else max(0.02, min(d * 0.7, 0.5))
         d_max <- 1.0
+        xx <- seq(d_min, d_max, length.out = 128L)
       } else {
-        dir_use <- "greater"
-        d_hi <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, max(0.995, pw), alt, dir_use),
-                         error = function(e) d * 1.5)
+        rho_hi <- tryCatch(.pwr_solve_es(test, n1, n_ratio, core$p0, alpha, p_tgt, alt, "greater"),
+                           error = function(e) NA_real_)
         d_min <- 1.0
-        d_max <- max(d_hi, d * 1.25, 2.0)
+        d_max <- if (is.finite(rho_hi)) max(rho_hi, d) else max(d * 1.25, 1.5)
+        xx <- seq(d_min, d_max, length.out = 128L)
       }
-      xx <- seq(d_min, d_max, length.out = 128L)
       yy <- .pwr_clamp_prob(.pwr_eval_power_vec(test, n1, n_ratio, xx, core$p0, core$p1, alpha, alt))
       design_d <- d
     } else if (core$is_prop) {

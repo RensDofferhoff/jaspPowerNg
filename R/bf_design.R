@@ -243,59 +243,65 @@ bfd_sample_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
   })
 }
 
-bfd_effect_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s, n1_h1, n1_h0, curve_points) {
+bfd_effect_size_curve_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(s, n_eval, curve_points) {
   jaspNg::jasp_with_sandbox_guards({
+    if (length(n_eval) != 1L || !is.finite(n_eval)) {
+      return(list(data = NULL, xField = "effect", xLabel = "True parameter (\u03B8)", xDomain = c(-1.0, 1.0), refX = NA_real_))
+    }
     pts <- max(10L, min(200L, as.integer(curve_points)))
     if (s$isBinomial) {
-      grid_x <- seq(0.01, 0.99, length.out = pts)
+      grid_x  <- seq(0.01, 0.99, length.out = pts)
       x_field <- "proportion"
-      x_label <- "Design proportion"
-      x_dom <- c(0.0, 1.0)
+      x_label <- "True proportion (p)"
+      x_dom   <- c(0.01, 0.99)
+      dp_h1   <- .bf_bin_design_prior(s, "h1")
+      ref_x   <- if (identical(dp_h1$distribution, "point")) as.numeric(dp_h1$proportion) else NA_real_
     } else {
       d0 <- .bf_cont_design_prior(s, "h0")
       d1 <- .bf_cont_design_prior(s, "h1")
-      anchors <- c(s$nullValue, d0$mean, d1$mean)
-      if (s$isZTest && s$analysisPriorDistribution == "point") {
-        anchors <- c(anchors, .bf_z_pm(s))
-        sp <- max(d0$sd, d1$sd, abs(diff(range(anchors))), 0.25)
-      } else if (s$isZTest && s$analysisPriorDistribution == "normal") {
-        anchors <- c(anchors, .bf_z_pm(s))
-        sp <- max(.bf_z_psd(s), d0$sd, d1$sd, abs(diff(range(anchors))), 0.25)
-      } else if (s$isZTest) {
-        anchors <- c(anchors, s$nullValue + c(-1, 1) * .bf_moment_mode(s))
-        sp <- max(.bf_moment_spread(s), d0$sd, d1$sd, abs(diff(range(anchors))), 0.25)
+      psd_ref <- if (s$isTTest) {
+        s$tPriorScale
+      } else if (identical(s$analysisPriorDistribution, "normal")) {
+        .bf_z_psd(s)
+      } else if (s$analysisPriorDistribution %in% c("normalMomentMode", "normalMomentSpread")) {
+        .bf_moment_spread(s)
       } else {
-        anchors <- c(anchors, s$tPriorLocation)
-        sp <- max(s$tPriorScale, d0$sd, d1$sd, abs(diff(range(anchors))), 0.25)
+        0.0
       }
-      x_dom <- c(min(anchors) - 1.5 * sp, max(anchors) + 1.5 * sp)
-      grid_x <- seq(x_dom[1L], x_dom[2L], length.out = pts)
+      span   <- max(1.0, abs(d1$mean - s$nullValue) * 2.0, if (psd_ref > 0) psd_ref * 2.5 else 1.0)
+      lo     <- min(s$nullValue, d1$mean, d0$mean) - 0.5 * span
+      hi     <- max(s$nullValue, d1$mean, d0$mean) + 0.5 * span
+      x_dom  <- c(lo, hi)
+      grid_x <- seq(lo, hi, length.out = pts)
       x_field <- "effect"
-      x_label <- if (d1$distribution == "point") "Design prior location" else "Design prior mean"
+      x_label <- if (s$isTTest) "True effect size (\u03B4)" else "True parameter (\u03B8)"
+      ref_x   <- as.numeric(d1$mean)
     }
 
-    n_map <- list(h1 = n1_h1, h0 = n1_h0)
-    rows <- list()
-    for (u in c("h1", "h0")) {
-      nv <- n_map[[u]]
-      if (length(nv) != 1L || !is.finite(nv)) next
-      jaspNg::jasp_check_cancelled()
-      other <- if (u == "h1") "h0" else "h1"
-      p_conc <- .bfd_eval_prob(s, n1 = nv, target = u, under = u, design_mean = grid_x)
-      p_misl <- .bfd_eval_prob(s, n1 = nv, target = other, under = u, design_mean = grid_x)
-      df1 <- data.frame(probability = .pwr_clamp_prob(p_conc), under = .bf_under_label(u), outcome = "Conclusive", stringsAsFactors = FALSE)
-      df1[[x_field]] <- grid_x
-      df2 <- data.frame(probability = .pwr_clamp_prob(p_misl), under = .bf_under_label(u), outcome = "Misleading", stringsAsFactors = FALSE)
-      df2[[x_field]] <- grid_x
-      rows[[length(rows) + 1L]] <- df1
-      rows[[length(rows) + 1L]] <- df2
+    jaspNg::jasp_check_cancelled()
+    # Evaluate mutually exclusive outcome probabilities at each true point parameter (dpsd = 0):
+    # P(Evidence for H1) + P(Inconclusive) + P(Evidence for H0) = 1 everywhere along the axis.
+    p_h1    <- .pwr_clamp_prob(.bfd_eval_prob(s, n1 = n_eval, target = "h1", under = "h1", design_mean = grid_x, design_sd = 0.0))
+    p_h0    <- .pwr_clamp_prob(.bfd_eval_prob(s, n1 = n_eval, target = "h0", under = "h1", design_mean = grid_x, design_sd = 0.0))
+    p_indec <- .pwr_clamp_prob(1.0 - p_h1 - p_h0)
+
+    mk_df <- function(prob_vec, lbl) {
+      d <- data.frame(probability = prob_vec, outcome = rep(lbl, length(grid_x)), stringsAsFactors = FALSE)
+      d[[x_field]] <- grid_x
+      d
     }
+    df_all <- rbind(
+      mk_df(p_h1,    "Evidence for H\u2081"),
+      mk_df(p_indec, "Inconclusive"),
+      mk_df(p_h0,    "Evidence for H\u2080")
+    )
 
     list(
-      data    = if (length(rows) > 0L) do.call(rbind, rows) else NULL,
+      data    = df_all,
       xField  = x_field,
       xLabel  = x_label,
-      xDomain = x_dom
+      xDomain = x_dom,
+      refX    = ref_x
     )
   })
 }
@@ -515,18 +521,30 @@ BayesFactorDesign <- jaspNg::jasp_analysis(
   # 5. Evidence Probabilities by Effect Size / Proportion Plot
   show_tgt <- identical(s$calculationTarget, "sampleSize")
   if (isTRUE(opts$evidence_probabilities_by_effect_size)) {
-    ec <- tryCatch(bfd_effect_size_curve_step(s, n1_h1, n1_h0, opts$curve_points), error = function(e) e)
+    n_for_curve <- if (is.finite(n1_h1)) n1_h1 else if (is.finite(n1_h0)) n1_h0 else s$sampleSize
+    ec <- tryCatch(bfd_effect_size_curve_step(s, n_for_curve, opts$curve_points), error = function(e) e)
     base_title <- if (s$isBinomial) "Evidence Probabilities by Proportion" else "Evidence Probabilities by Effect Size"
     if (inherits(ec, "error") || is.null(ec$data) || nrow(ec$data) == 0L) {
       report$callout("bfd_effect_curve_error", "Unable to compute evidence probability curve by effect size.",
                      level = "warning", title = base_title)
     } else {
-      .bf_emit_evidence_plot(
-        report, ec$data, "bfd_evidence_by_effect", base_title,
-        x_field = ec$xField, x_label = ec$xLabel, y_label = "Probability",
-        log_x = FALSE, show_points = FALSE, x_domain = ec$xDomain,
-        s = s, opts = opts, show_targets = show_tgt
+      dims <- .pwr_plot_dims(opts$plot_width, opts$plot_height, 520L, 350L)
+      spec <- .bfd_plot_evidence_curve(
+        ec$data,
+        x_field     = ec$xField,
+        x_label     = ec$xLabel,
+        y_label     = "Probability",
+        log_x       = FALSE,
+        vlines      = if (is.finite(ec$refX)) ec$refX else numeric(0),
+        color_title = "Outcome",
+        show_points = FALSE,
+        x_domain    = ec$xDomain,
+        legend_pos  = opts$legend_position,
+        palette     = opts$color_palette,
+        width       = dims$width,
+        height      = dims$height
       )
+      report$plot("bfd_evidence_by_effect", base_title, spec, width = dims$width, height = dims$height)
     }
   }
 
